@@ -11,6 +11,16 @@ namespace BeltOverpass
         }
     }
 
+    [HarmonyPatch(typeof(BuildTool), nameof(BuildTool.UpdateCollidersForCursor))]
+    internal static class UpdateCollidersForCursorPatch
+    {
+        private static void Postfix(BuildTool __instance)
+        {
+            if (__instance is BuildTool_Path tool)
+                OverpassController.AfterNativeColliderActivation(tool);
+        }
+    }
+
     [HarmonyPatch(typeof(BuildTool_Path), nameof(BuildTool_Path.CheckBuildConditions))]
     internal static class CheckBuildConditionsPatch
     {

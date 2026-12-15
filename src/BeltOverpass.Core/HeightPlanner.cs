@@ -29,6 +29,10 @@ namespace BeltOverpass.Core
         /// <summary>Required clearance displacement at collision nodes, in half steps.</summary>
         public int TargetSteps = 1;
         public bool[] AdditionalFixedNodes;
+        /// <summary>Per-node minimum raise learned from native collision checks.</summary>
+        public int[] RequiredRaiseSteps;
+        /// <summary>Per-node minimum lowering magnitude learned from native collision checks.</summary>
+        public int[] RequiredLowerSteps;
     }
 
     public sealed class HeightPlan
@@ -76,12 +80,18 @@ namespace BeltOverpass.Core
                     (options.AdditionalFixedNodes != null && i < options.AdditionalFixedNodes.Length && options.AdditionalFixedNodes[i]);
                 if (fixedHeight) lo = hi = 0;
 
-                bool needsClearance = node.Collision;
-                if (needsClearance && !fixedHeight && options.Direction != 0)
+                if (!fixedHeight)
                 {
-                    if (options.Direction > 0)
+                    // Learned constraints are directional: hitting an overhead obstacle
+                    // while raised must not force that same node to keep rising.
+                    if (options.Direction > 0 && options.RequiredRaiseSteps != null && i < options.RequiredRaiseSteps.Length)
+                        lo = Math.Max(lo, Math.Max(0, options.RequiredRaiseSteps[i]));
+                    if (options.Direction < 0 && options.RequiredLowerSteps != null && i < options.RequiredLowerSteps.Length)
+                        hi = Math.Min(hi, -Math.Max(0, options.RequiredLowerSteps[i]));
+
+                    if (node.Collision && options.Direction > 0)
                         lo = Math.Max(lo, options.TargetSteps);
-                    else
+                    else if (node.Collision && options.Direction < 0)
                         hi = Math.Min(hi, -options.TargetSteps);
                 }
 

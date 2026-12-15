@@ -1,6 +1,6 @@
 # Belt Overpass / 传送带立交
 
-**Dyson Sphere Program · BepInEx 5 · 作者 Tat-Akat-153 · v1.0.8**
+**Dyson Sphere Program · BepInEx 5 · 作者 Tat-Akat-153 · v1.0.9**
 
 [English](#english) · [简体中文](#简体中文)
 
@@ -78,7 +78,7 @@
 ### 兼容性
 
 - 开发引用：Dyson Sphere Program `0.10.35.29659` 游戏程序集、BepInEx `5.4.21`、.NET Framework 4.7.2。
-- 未使用 IL 改写，也未替换碰撞方法；只有 `DeterminePreviews`、`CheckBuildConditions` 和工具关闭时的 Harmony 后置补丁。
+- 未使用 IL 改写，也未替换碰撞方法；仅对 `DeterminePreviews`、`UpdateCollidersForCursor`、`CheckBuildConditions` 和工具关闭添加 Harmony 后置补丁。
 - 与修改传送带路径/预览的 Mod 通常可共存；若其他 Mod 在本 Mod 之后再次覆盖节点高度，以其执行顺序和原生检查结果为准。
 - 本 Mod 不发送自定义多人网络包。多人游戏中仍由主机执行原有建造与校验；不要把“预览通过”理解为绕过主机反作弊或物品校验。
 - 不新增物品、不修改存档结构、不需要新档，可随时移除。移除后不会破坏已建好的传送带。
@@ -107,7 +107,7 @@ dotnet run --project tests/BeltOverpass.Tests/BeltOverpass.Tests.csproj -c Relea
 ### 验证说明
 
 - 已通过当前游戏引用程序集编译，0 警告 / 0 错误。
-- 路径规划核心包含 41 项无 Unity 依赖的回归测试，覆盖半格、多障碍、接口固定、弯道水平、地面/高度上限、坡道不足与原有坡道保留。
+- 路径规划核心包含 47 项无 Unity 依赖的回归测试，覆盖半格、多障碍、接口固定、弯道水平、地面/高度上限、定向净空学习、坡道不足与原有坡道保留。
 - 当前开发环境没有游戏本体，**尚未进行实机建造验收**。首次在新游戏版本使用时，建议先在测试存档确认：跨机器直行、连续多台机器、下降、转弯后升降、已有传送带接口及点击建造。若原版更新改变内部 API，请查看 Release 的兼容版本说明。
 
 ### 许可证
@@ -147,7 +147,7 @@ The plugin is a single DLL and does not add items or change save data. It can be
 
 Built against game assemblies `0.10.35.29659`, BepInEx `5.4.21`, and .NET Framework 4.7.2. The implementation uses Harmony postfixes only; it does not rewrite native collision code or send custom multiplayer packets.
 
-Compilation and 41 geometry regression tests pass. The sandbox does not contain the game, so in-game construction validation is still required. If a route has insufficient straight approach space, blocked headroom, occupied ports or invalid bends, the original collision/error prompt is intentionally preserved.
+Compilation and 47 geometry regression tests pass. The sandbox does not contain the game, so in-game construction validation is still required. If a route has insufficient straight approach space, blocked headroom, occupied ports or invalid bends, the original collision/error prompt is intentionally preserved.
 
 ### License
 

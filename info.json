@@ -4,8 +4,8 @@
   "internalName": "BeltOverpass",
   "guid": "TatAkat153.BeltOverpass",
   "namespace": "TatAkat153.BeltOverpass",
-  "version": "1.0.8",
-  "versionNumber": "1.0.8",
+  "version": "1.0.9",
+  "versionNumber": "1.0.9",
   "author": "Tat-Akat-153",
   "authors": [
     "Tat-Akat-153"
@@ -76,7 +76,8 @@
     }
   ],
   "features": [
-    "Per-path native collision verification",
+    "Per-path native collision verification with full-path physics activation",
+    "Per-node directional clearance learning",
     "Raise and lower candidates compared by movement cost",
     "Half height steps (2/3 game metre; one half of the vanilla 4/3 grid)",
     "Returns to the original profile after the obstacle",
@@ -88,5 +89,12 @@
     "No LDBTool requirement"
   ],
   "installation": "Extract BeltOverpass.dll into Dyson Sphere Program/BepInEx/plugins/BeltOverpass/. Launch the game once to generate the config. LDBTool is optional.",
-  "lastUpdated": "2026-12-16"
+  "lastUpdated": "2026-12-16",
+  "testedGameVersion": "0.10.35.29659",
+  "validation": {
+    "compilation": "0 warnings, 0 errors",
+    "coreRegressionTests": 47,
+    "inGameConstructionTested": false,
+    "note": "No game installation was available in the development sandbox. Native API compilation and geometry tests pass; in-game construction validation remains recommended."
+  }
 }

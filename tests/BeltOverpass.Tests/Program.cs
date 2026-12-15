@@ -16,6 +16,9 @@ internal static class Program
         ExistingSlopeIsPreserved();
         MultipleCollisionsUseOneProfile();
         HalfStepIsSupported();
+        LearnedClearanceIsPerNodeAndDirectional();
+        OppositeDirectionDoesNotInheritRaiseObstacle();
+        LearnedClearanceAboveLimitFails();
         ZeroLengthPathIsRejected();
 
         Console.WriteLine($"PASS: {_passed} tests");
@@ -119,6 +122,45 @@ internal static class Program
         foreach (var level in plan.Levels) if (Math.Abs(level) == 1) half = true;
         Assert(half, "no half-step candidate was used");
         Assert(Math.Abs(plan.Radii[10] - nodes[10].Radius) <= 8.01f, "unexpected large raise");
+    }
+
+    private static void LearnedClearanceIsPerNodeAndDirectional()
+    {
+        var nodes = Straight(31, 1.25f, 202f);
+        nodes[15].Collision = true;
+        var options = Up();
+        options.TargetSteps = 1;
+        options.RequiredRaiseSteps = new int[nodes.Length];
+        options.RequiredRaiseSteps[15] = 4;
+        var plan = HeightPlanner.Plan(nodes, options);
+        Assert(plan.Found, plan.FailureReason);
+        Assert(plan.Levels[15] >= 4, "learned raise clearance was not applied");
+        Assert(plan.Levels[14] < 4 || plan.Levels[16] < 4, "learned clearance was unnecessarily applied to every node");
+    }
+
+    private static void OppositeDirectionDoesNotInheritRaiseObstacle()
+    {
+        var nodes = Straight(25, 1.25f, 206f);
+        nodes[12].Collision = true;
+        var options = Up();
+        options.Direction = -1;
+        options.RequiredRaiseSteps = new int[nodes.Length];
+        options.RequiredRaiseSteps[12] = 12;
+        var plan = HeightPlanner.Plan(nodes, options);
+        Assert(plan.Found, plan.FailureReason);
+        Assert(plan.Levels[12] <= -1, "lowering inherited a raise-only obstacle constraint");
+    }
+
+    private static void LearnedClearanceAboveLimitFails()
+    {
+        var nodes = Straight(21, 1.25f, 202f);
+        nodes[10].Collision = true;
+        var options = Up();
+        options.MaxRaiseSteps = 3;
+        options.RequiredRaiseSteps = new int[nodes.Length];
+        options.RequiredRaiseSteps[10] = 4;
+        var plan = HeightPlanner.Plan(nodes, options);
+        Assert(!plan.Found, "learned clearance beyond configured maximum was accepted");
     }
 
     private static void ZeroLengthPathIsRejected()
