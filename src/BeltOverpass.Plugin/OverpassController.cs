@@ -454,6 +454,7 @@ namespace BeltOverpass
             {
                 state.Plan = null;
                 state.RepeatCandidate = false;
+                state.ValidatedDirections |= state.Direction > 0 ? 1 : 2;
                 Plugin.Diagnostic("Current direction has no geometric profile; advancing candidate: " + lastPlanningFailure);
                 // AfterNativeCheck will prepare the next candidate on the following frame.
                 // Do not recurse here: long paths and many junctions must never stack overflow.
@@ -518,10 +519,10 @@ namespace BeltOverpass
                 return;
             }
 
-            int currentBit = state.Direction > 0 ? 1 : 2;
-            state.ValidatedDirections |= currentBit;
-
-            // The other direction gets its own native check at the same clearance.
+            // ValidatedDirections is set ONLY after a native check (or after a
+            // geometrically impossible profile has been rejected), never when a
+            // candidate is merely queued. Cost comparison may switch the first
+            // direction, so marking it here could skip the other direction.
             int other = -state.Direction;
             int otherLimit = other > 0 ? maxRaise : maxLower;
             if ((state.ValidatedDirections & (other > 0 ? 1 : 2)) == 0 && state.TargetSteps <= otherLimit)
