@@ -1,0 +1,545 @@
+using System;
+using System.Collections.Generic;
+using BeltOverpass.Core;
+using UnityEngine;
+
+namespace BeltOverpass
+{
+    internal enum SearchMode
+    {
+        Idle,
+        Searching,
+        Applied,
+        Exhausted
+    }
+
+    internal sealed class SearchState
+    {
+        public string Fingerprint;
+        public SearchMode Mode;
+        public PathNode[] Nodes;
+        public int CandidateIndex;
+        public int Direction;
+        public int TargetSteps = 1;
+        public float Slope;
+        public bool[] FixedNodes;
+        public HeightPlan Plan;
+        public string LastFailure;
+        public int FailureNode = -1;
+        public EBuildCondition FailureCondition;
+        public float[] VerifiedRadii;
+        public int[] VerifiedLevels;
+        public bool ManualRequested;
+        public bool AutoRequested;
+        public bool RestoreRequested;
+        public bool CancelRequested;
+        public bool CandidateAppliedThisFrame;
+        public bool RepeatCandidate;
+        public bool TriedOppositePlanningDirection;
+        public bool TriedAutoForFingerprint;
+        public string Status;
+        public float StatusUntil;
+        public int LastAppliedFrame = -1;
+    }
+
+    internal static class OverpassController
+    {
+        private static readonly Dictionary<int, SearchState> States = new Dictionary<int, SearchState>();
+        private static GUIStyle _statusStyle;
+        private static Texture2D _background;
+
+        public static void ResetAll()
+        {
+            States.Clear();
+        }
+
+        private static int ToolId(BuildTool_Path tool) => tool.GetHashCode();
+
+        public static void Update()
+        {
+            var tool = GamePathAdapter.ActiveTool;
+            if (tool == null) return;
+            if (Plugin.SearchHotkey.Value.IsDown())
+                RequestSearch(tool, manual: true);
+            if (Plugin.ClearHotkey.Value.IsDown())
+                RequestRestore(tool);
+        }
+
+        public static void OnGUI()
+        {
+            var tool = GamePathAdapter.ActiveTool;
+            if (tool == null) return;
+            string text = GetCursorStatus(tool);
+            if (string.IsNullOrEmpty(text) || Event.current == null || Event.current.type != EventType.Repaint) return;
+            EnsureStyle();
+            float width = Mathf.Min(480f, _statusStyle.CalcSize(new GUIContent(text)).x + 18f);
+            var rect = new Rect(18f, Screen.height - 104f, width, 27f);
+            GUI.DrawTexture(rect, _background);
+            GUI.Label(new Rect(rect.x + 5f, rect.y + 2f, rect.width - 8f, rect.height - 2f), text, _statusStyle);
+        }
+
+        private static SearchState StateFor(BuildTool_Path tool)
+        {
+            int id = ToolId(tool);
+            if (!States.TryGetValue(id, out var state))
+            {
+                state = new SearchState();
+                States[id] = state;
+            }
+            return state;
+        }
+
+        private static void RequestSearch(BuildTool_Path tool, bool manual)
+        {
+            var state = StateFor(tool);
+            if (state.Mode == SearchMode.Applied)
+            {
+                state.ManualRequested = false;
+                state.AutoRequested = false;
+                state.Mode = SearchMode.Searching;
+                state.Plan = null;
+                state.VerifiedRadii = null;
+            }
+            if (manual) state.ManualRequested = true;
+            else state.AutoRequested = true;
+            state.CancelRequested = false;
+            state.Status = "等待原生碰撞结果…";
+            state.StatusUntil = Time.realtimeSinceStartup + 3f;
+        }
+
+        private static void RequestRestore(BuildTool_Path tool)
+        {
+            var state = StateFor(tool);
+            state.RestoreRequested = true;
+            state.ManualRequested = false;
+            state.AutoRequested = false;
+            state.Plan = null;
+            state.VerifiedRadii = null;
+            state.Mode = SearchMode.Idle;
+            state.Status = "下一帧恢复原高度";
+            state.StatusUntil = Time.realtimeSinceStartup + 2f;
+        }
+
+        public static void ToolClosed(BuildTool_Path tool)
+        {
+            if (tool == null) return;
+            States.Remove(ToolId(tool));
+        }
+
+        public static void AfterDeterminePreviews(BuildTool_Path tool)
+        {
+            if (tool == null || tool.buildPreviews == null || tool.buildPreviews.Count == 0) return;
+            var state = StateFor(tool);
+            string fingerprint = GamePathAdapter.Fingerprint(tool);
+            state.CandidateAppliedThisFrame = false;
+
+            if (state.Fingerprint == null) state.Fingerprint = fingerprint;
+            if (state.Fingerprint != fingerprint)
+            {
+                bool continuesAfterClick = state.Mode == SearchMode.Applied || state.ManualRequested;
+                state.Fingerprint = fingerprint;
+                state.Nodes = null;
+                state.Plan = null;
+                state.VerifiedRadii = null;
+                state.VerifiedLevels = null;
+                state.FixedNodes = null;
+                state.TriedAutoForFingerprint = false;
+                state.CandidateIndex = 0;
+                state.Direction = 0;
+                state.TargetSteps = 1;
+                state.Mode = SearchMode.Idle;
+                if (continuesAfterClick && Plugin.AutoTryOnCollision.Value)
+                    state.AutoRequested = true;
+            }
+
+            if (state.RestoreRequested)
+            {
+                state.RestoreRequested = false;
+                state.Mode = SearchMode.Idle;
+                state.Plan = null;
+                state.VerifiedRadii = null;
+                state.Status = "已恢复原高度";
+                state.StatusUntil = Time.realtimeSinceStartup + 2f;
+                return;
+            }
+
+            if (state.CancelRequested)
+            {
+                state.CancelRequested = false;
+                state.Mode = SearchMode.Idle;
+                state.Plan = null;
+                state.VerifiedRadii = null;
+                state.Status = "已取消自动绕行";
+                state.StatusUntil = Time.realtimeSinceStartup + 2f;
+                return;
+            }
+
+            if (state.Mode == SearchMode.Applied && state.VerifiedRadii != null &&
+                state.VerifiedRadii.Length == tool.buildPreviews.Count)
+            {
+                GamePathAdapter.ApplyRadii(tool, state.VerifiedRadii);
+                state.CandidateAppliedThisFrame = true;
+                state.LastAppliedFrame = tool.frame;
+                return;
+            }
+
+            if (state.Mode == SearchMode.Searching && state.Plan != null &&
+                state.Plan.Radii.Length == tool.buildPreviews.Count)
+            {
+                GamePathAdapter.ApplyRadii(tool, state.Plan.Radii);
+                state.CandidateAppliedThisFrame = true;
+                state.LastAppliedFrame = tool.frame;
+            }
+        }
+
+        /// <summary>Runs immediately after the game's own condition check, once per frame.</summary>
+        public static bool AfterNativeCheck(BuildTool_Path tool, bool nativeResult)
+        {
+            if (tool == null || tool.buildPreviews == null) return nativeResult;
+            if (!States.TryGetValue(ToolId(tool), out var state)) return nativeResult;
+
+            // The original path finished checking. A hotkey or auto request can now use
+            // the actual collision nodes rather than guessing from pre-check conditions.
+            if (!state.CandidateAppliedThisFrame)
+            {
+                if (state.ManualRequested || state.AutoRequested)
+                {
+                    bool manual = state.ManualRequested;
+                    state.ManualRequested = false;
+                    state.AutoRequested = false;
+                    if (!manual && state.TriedAutoForFingerprint)
+                    {
+                        state.AutoRequested = false;
+                        return nativeResult;
+                    }
+                    if (GamePathAdapter.HasBuildingCollision(tool))
+                    {
+                        if (!manual) state.TriedAutoForFingerprint = true;
+                        StartSearch(tool, state, manual);
+                        PrepareNextPlan(tool, state);
+                    }
+                    else if (manual)
+                    {
+                        state.Mode = SearchMode.Idle;
+                        state.Status = "当前路径没有需要绕行的建筑碰撞";
+                        state.StatusUntil = Time.realtimeSinceStartup + 2.5f;
+                    }
+                }
+                else if (state.Mode == SearchMode.Applied)
+                {
+                    // The path was rebuilt without our radii (for example after an external
+                    // refresh). Do not claim that the old verified profile is still active.
+                    state.Mode = SearchMode.Idle;
+                    state.VerifiedRadii = null;
+                }
+                else if (Plugin.AutoTryOnCollision.Value && !state.TriedAutoForFingerprint &&
+                         GamePathAdapter.HasBuildingCollision(tool))
+                {
+                    state.AutoRequested = true;
+                    state.TriedAutoForFingerprint = true;
+                    StartSearch(tool, state, false);
+                    PrepareNextPlan(tool, state);
+                }
+                return nativeResult;
+            }
+
+            state.CandidateAppliedThisFrame = false;
+            string failure = GamePathAdapter.SearchFailure(tool, out int index, out var condition, out bool geometryFailure);
+            if (nativeResult && failure == null)
+            {
+                state.Mode = SearchMode.Applied;
+                state.VerifiedRadii = (float[])state.Plan.Radii.Clone();
+                state.VerifiedLevels = (int[])state.Plan.Levels.Clone();
+                state.Status = DescribeSuccess(state.Plan);
+                state.StatusUntil = Time.realtimeSinceStartup + 6f;
+                state.LastFailure = null;
+                Plugin.Diagnostic($"Verified candidate #{state.CandidateIndex}, cost={state.Plan.Cost}, changed={state.Plan.ChangedNodes}");
+                return true;
+            }
+
+            if (state.Mode == SearchMode.Applied)
+            {
+                // Existing solution became invalid because a building/inventory/world state
+                // changed. Never leave a stale profile on a confirmable preview.
+                state.VerifiedRadii = null;
+                state.VerifiedLevels = null;
+                state.Mode = SearchMode.Idle;
+                if (GamePathAdapter.IsCollision(condition))
+                {
+                    state.ManualRequested = true;
+                    state.AutoRequested = Plugin.AutoTryOnCollision.Value;
+                }
+                return false;
+            }
+
+            state.LastFailure = failure ?? "CheckBuildConditions=false";
+            state.FailureNode = index;
+            state.FailureCondition = condition;
+            Plugin.Diagnostic($"Reject #{state.CandidateIndex}: {condition} at {index}, dir={state.Direction}, target={state.TargetSteps}, slope={state.Slope:0.###}");
+
+            if (!geometryFailure)
+            {
+                Exhaust(state, "原路径还有与高度无关的限制：" + condition);
+                return false;
+            }
+
+            if (condition == EBuildCondition.Collide || condition == EBuildCondition.Covered)
+            {
+                if (index >= 0 && index < state.Nodes.Length) state.Nodes[index].Collision = true;
+            }
+            else if (condition == EBuildCondition.TooBendToLift || condition == EBuildCondition.JointCannotLift ||
+                     condition == EBuildCondition.TooBendInBeltJunction)
+            {
+                MarkJunctionsFixed(tool, state, index);
+                state.RepeatCandidate = true;
+            }
+            else if (condition == EBuildCondition.TooSteep)
+            {
+                state.Slope = Math.Max(0.24f, state.Slope * 0.72f);
+                state.RepeatCandidate = true;
+            }
+            else if (condition == EBuildCondition.OutOfVerticalConstructionHeight ||
+                     condition == EBuildCondition.NeedGround || condition == EBuildCondition.MayBeBuried)
+            {
+                state.RepeatCandidate = false;
+            }
+            else if (!geometryFailure)
+            {
+                Exhaust(state, "高度方案仍受原版规则限制：" + condition);
+                return false;
+            }
+
+            PrepareNextPlan(tool, state);
+            return false;
+        }
+
+        private static void StartSearch(BuildTool_Path tool, SearchState state, bool manual)
+        {
+            state.Nodes = GamePathAdapter.CaptureNodes(tool);
+            state.CandidateIndex = 0;
+            state.Direction = 0;
+            state.TargetSteps = 1;
+            state.FixedNodes = null;
+            state.TriedOppositePlanningDirection = false;
+            state.Plan = null;
+            state.VerifiedRadii = null;
+            state.VerifiedLevels = null;
+            state.Mode = SearchMode.Searching;
+            state.Slope = Math.Min(Plugin.MaxSlope.Value, NativeSlopeLimit(tool));
+            state.Status = "正在比较上升与下降方案…";
+            state.StatusUntil = Time.realtimeSinceStartup + 8f;
+            Plugin.Diagnostic($"Start search {state.Fingerprint}; nodes={state.Nodes.Length}; manual={manual}");
+        }
+
+        private static float NativeSlopeLimit(BuildTool_Path tool)
+        {
+            try
+            {
+                if (tool.actionBuild.history != null && tool.actionBuild.history.beltVerticalConstruction)
+                    return Math.Max(Plugin.MaxSlope.Value, 1.6f);
+            }
+            catch { }
+            return 0.78f;
+        }
+
+        private static void PrepareNextPlan(BuildTool_Path tool, SearchState state)
+        {
+            int budget = Plugin.MaxCandidatesPerPath.Value;
+            if (state.CandidateIndex >= budget)
+            {
+                Exhaust(state, "已达到候选验证上限，保留原版碰撞提示");
+                return;
+            }
+
+            int maxRaise = Mathf.RoundToInt(Plugin.MaxRaiseHeight.Value * 1.5f);
+            int maxLower = Mathf.RoundToInt(Plugin.MaxLowerHeight.Value * 1.5f);
+
+            if (!state.RepeatCandidate)
+                AdvanceCandidate(state, maxRaise, maxLower);
+            state.RepeatCandidate = false;
+
+            while (state.TargetSteps > (state.Direction > 0 ? maxRaise : maxLower))
+            {
+                AdvanceCandidate(state, maxRaise, maxLower);
+                if (state.TargetSteps > Math.Max(maxRaise, maxLower))
+                {
+                    Exhaust(state, "已达到配置的升降高度上限，保留原版碰撞提示");
+                    return;
+                }
+            }
+
+            state.CandidateIndex++;
+            if (state.CandidateIndex > budget)
+            {
+                Exhaust(state, "没有找到可通过的升降路径，保留原版碰撞提示");
+                return;
+            }
+
+            if (state.Nodes == null || state.Nodes.Length != tool.buildPreviews.Count)
+                state.Nodes = GamePathAdapter.CaptureNodes(tool);
+
+            var options = new PlanOptions
+            {
+                MaxSlope = state.Slope,
+                MaxRaiseSteps = maxRaise,
+                MaxLowerSteps = maxLower,
+                AbsoluteMaxRadius = GamePathAdapter.HeightLimitRadius(tool),
+                PreferLowerOnTie = Plugin.PreferLower.Value,
+                Direction = state.Direction,
+                TargetSteps = state.TargetSteps,
+                AdditionalFixedNodes = state.FixedNodes
+            };
+
+            HeightPlan plan = null;
+            string lastPlanningFailure = "没有可用的高度剖面";
+            float slopeLimit = NativeSlopeLimit(tool);
+            // Iterate instead of recursing: a long path can have many junctions, and
+            // recursive replanning would risk a stack overflow on an impossible route.
+            for (int attempt = 0; attempt < 24; attempt++)
+            {
+                options.MaxSlope = state.Slope;
+                try { plan = HeightPlanner.Plan(state.Nodes, options); }
+                catch (Exception ex)
+                {
+                    Exhaust(state, "规划失败：" + ex.Message);
+                    return;
+                }
+                if (plan.Found) break;
+                lastPlanningFailure = plan.FailureReason;
+
+                if (state.Slope + 0.04f < slopeLimit && attempt < 8)
+                {
+                    state.Slope = Math.Min(slopeLimit, state.Slope * 1.14f + 0.025f);
+                    Plugin.Diagnostic($"Replanning with slope {state.Slope:0.###}: {plan.FailureReason}");
+                    continue;
+                }
+                if (MarkJunctionsFixed(tool, state, state.FailureNode)) continue;
+                break;
+            }
+
+            if (plan == null || !plan.Found)
+            {
+                if (!state.TriedOppositePlanningDirection)
+                {
+                    state.TriedOppositePlanningDirection = true;
+                    state.Direction = -state.Direction;
+                    state.TargetSteps = 1;
+                    state.FixedNodes = null;
+                    state.RepeatCandidate = false;
+                    Plugin.Diagnostic("Current direction has no geometric profile; trying opposite direction.");
+                    PrepareNextPlan(tool, state);
+                    return;
+                }
+                Exhaust(state, lastPlanningFailure + "；保留原版提示");
+                return;
+            }
+
+            state.Plan = plan;
+            state.Status = $"试算 {state.CandidateIndex}/{budget}：{(state.Direction > 0 ? "上升" : "下降")} {state.TargetSteps * 0.5f:0.##} 格";
+            state.StatusUntil = Time.realtimeSinceStartup + 8f;
+        }
+
+        private static void AdvanceCandidate(SearchState state, int maxRaise, int maxLower)
+        {
+            if (state.Direction == 0)
+            {
+                state.Direction = Plugin.PreferLower.Value ? -1 : 1;
+                return;
+            }
+
+            // Test both directions at each required clearance before increasing it.
+            bool triedBoth = state.Direction == (Plugin.PreferLower.Value ? 1 : -1);
+            if (!triedBoth)
+            {
+                state.Direction = -state.Direction;
+                return;
+            }
+
+            state.TargetSteps++;
+            state.Direction = Plugin.PreferLower.Value ? -1 : 1;
+            if (state.TargetSteps > maxRaise && state.TargetSteps > maxLower) return;
+        }
+
+        private static bool MarkJunctionsFixed(BuildTool_Path tool, SearchState state, int failedIndex)
+        {
+            int n = tool.buildPreviews.Count;
+            if (state.FixedNodes == null) state.FixedNodes = new bool[n];
+            else if (state.FixedNodes.Length != n) Array.Resize(ref state.FixedNodes, n);
+
+            bool added = false;
+            for (int i = 1; i < n - 1; i++)
+            {
+                bool isJunction = state.Nodes != null && i < state.Nodes.Length && state.Nodes[i].Junction;
+                if (isJunction && !state.FixedNodes[i]) { state.FixedNodes[i] = true; added = true; }
+            }
+            if (failedIndex >= 0)
+            {
+                for (int i = Math.Max(0, failedIndex - 1); i <= Math.Min(n - 1, failedIndex + 1); i++)
+                {
+                    if (!state.FixedNodes[i]) { state.FixedNodes[i] = true; added = true; }
+                }
+            }
+            if (!added && failedIndex < 0 && state.FixedNodes != null)
+            {
+                // Ensure a retry cannot recurse forever when no junction was identified.
+                for (int i = 1; i < n - 1; i++)
+                {
+                    if (!state.FixedNodes[i]) { state.FixedNodes[i] = true; added = true; break; }
+                }
+            }
+            if (!added) state.RepeatCandidate = false;
+            return added;
+        }
+
+        private static string DescribeSuccess(HeightPlan plan)
+        {
+            int up = 0, down = 0;
+            foreach (int level in plan.Levels)
+            {
+                up = Math.Max(up, level);
+                down = Math.Max(down, -level);
+            }
+            string height = up > 0 ? $"最高 +{up * 0.5f:0.##} 格" : $"最低 -{down * 0.5f:0.##} 格";
+            return $"立交路径已验证：{height}，{plan.ChangedNodes} 个高度调整点";
+        }
+
+        private static void Exhaust(SearchState state, string reason)
+        {
+            state.Mode = SearchMode.Exhausted;
+            state.Plan = null;
+            state.Status = reason;
+            state.StatusUntil = Time.realtimeSinceStartup + 8f;
+            Plugin.Diagnostic("Exhausted: " + reason + "; last=" + state.LastFailure);
+        }
+
+        public static bool IsSearchActive(BuildTool_Path tool)
+        {
+            return tool != null && States.TryGetValue(ToolId(tool), out var state) &&
+                   (state.Mode == SearchMode.Searching || state.ManualRequested || state.AutoRequested);
+        }
+
+        public static string GetCursorStatus(BuildTool_Path tool)
+        {
+            if (!Plugin.ShowStatus.Value || tool == null) return null;
+            if (!States.TryGetValue(ToolId(tool), out var state)) return null;
+            if (state.Mode == SearchMode.Applied || state.Mode == SearchMode.Searching ||
+                state.ManualRequested || state.AutoRequested) return state.Status;
+            return Time.realtimeSinceStartup <= state.StatusUntil ? state.Status : null;
+        }
+
+        private static void EnsureStyle()
+        {
+            if (_statusStyle != null) return;
+            _statusStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 13,
+                alignment = TextAnchor.MiddleLeft,
+                padding = new RectOffset(8, 8, 4, 4),
+                normal = { textColor = new Color(0.72f, 0.95f, 1f) }
+            };
+            _background = new Texture2D(1, 1);
+            _background.SetPixel(0, 0, new Color(0.035f, 0.055f, 0.07f, 0.88f));
+            _background.Apply();
+        }
+    }
+}

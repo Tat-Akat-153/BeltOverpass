@@ -1,0 +1,14 @@
+.dotnet/
+bin/
+obj/
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.pdb
+*.nupkg
+artifacts/
+dist/*
+!dist/.gitkeep
+TestResults/

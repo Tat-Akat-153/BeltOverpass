@@ -1,0 +1,154 @@
+# Belt Overpass / 传送带立交
+
+**Dyson Sphere Program · BepInEx 5 · 作者 Tat-Akat-153 · v1.0.0**
+
+[English](#english) · [简体中文](#简体中文)
+
+---
+
+## 简体中文
+
+### 这是什么
+
+当你拖拽传送带、路径穿过机器并出现“与其他物体碰撞”时，按 **LeftAlt + C**，本 Mod 会在原路径上寻找一条局部升高或降低的路线，绕过障碍后回到原高度。
+
+它**不是强制建造/关闭碰撞**。每个候选高度都会交给游戏原生 `BuildTool_Path.CheckBuildConditions()` 重新检查；碰撞、坡度、弯道、端口、物品、建造范围和科技高度限制仍由原版裁决。找不到合法路径时，保留原来的红色碰撞提示，不会生成穿墙带。
+
+### 操作
+
+| 操作 | 默认快捷键 |
+|---|---|
+| 为当前被阻挡的传送带寻找立交 | **LeftAlt + C** |
+| 恢复当前路径的原始高度 | **LeftAlt + LeftShift + R** |
+
+- 快捷键可在 `BepInEx/config/TatAkat153.BeltOverpass.cfg` 中修改，也可使用 BepInEx 配置管理器。
+- 默认只在按键后尝试。将 `Auto try on collision` 改为 `true` 后，同一条新路径检测到建筑碰撞时会自动尝试一次；失败后不会在同一位置反复扫描。
+- 移动鼠标改变水平路线、切换传送带物品或改变端点后，旧方案自动失效，不会套用到新路径。
+- 成功后直接点击左键建造即可；也可以继续移动鼠标调整路径。
+
+### 特性
+
+- **向上与向下双向搜索**：分别比较实际高度变化、坡道长度和候选验证结果，而不是一律抬高。
+- **半格高度**：最小高度步长为原版 `4/3` 高度格的一半，即 `2/3` 米；是否能使用仍由原版坡度/连接规则决定。
+- **障碍后回落**：优先只修改碰撞区及其引道，通过后回到该路径原来的高度剖面。
+- **多障碍**：同一条拖拽路径上的多个碰撞点由同一个高度剖面处理。
+- **保留原有坡度**：高度偏移相对于每个原生节点的原始半径计算，不会把已有上坡/下坡整体拉平。
+- **接口保护**：路径首尾及已有连接保持原高度；弯道和接口附近会按原版规则限制升降。
+- **失败安全**：候选失败不会确认建造，不扣除物品，不写入工厂；异常时恢复原版预览与提示。
+- **单 DLL**：路径规划代码已合并进 `BeltOverpass.dll`，不需要额外的 Core DLL。
+- **LDBTool 可选**：不依赖 LDBTool，也不修改任何物品/科技原型；已安装 LDBTool 时可正常共存。
+
+### 安装
+
+1. 安装适用于当前游戏版本的 **BepInEx 5**（Thunderstore 依赖：`xiaoye97-BepInEx-5.4.17`）。
+2. 将 `BeltOverpass.dll` 放到：
+
+   ```text
+   Dyson Sphere Program/
+   └─ BepInEx/
+      └─ plugins/
+         └─ BeltOverpass/
+            └─ BeltOverpass.dll
+   ```
+
+3. 启动游戏。首次加载后会生成配置文件。
+4. 不需要安装 LDBTool。
+
+也可以使用 r2modman / Gale / Thunderstore Mod Manager 从本 Release 的压缩包进行本地安装（若管理器支持本地 zip）。
+
+### 配置
+
+配置文件：`BepInEx/config/TatAkat153.BeltOverpass.cfg`
+
+| 配置项 | 默认值 | 说明 |
+|---|---:|---|
+| `Search hotkey` | `LeftAlt+C` | 搜索立交路径 |
+| `Restore original height hotkey` | `LeftAlt+LeftShift+R` | 恢复原高度 |
+| `Auto try on collision` | `false` | 碰撞时自动尝试一次 |
+| `Prefer lower on equal cost` | `true` | 成本相同时优先下降；否则优先上升 |
+| `Maximum raise (height levels)` | `12` | 相对原路径的上升上限（整格；支持半格搜索） |
+| `Maximum lower (height levels)` | `6` | 相对原路径的下降上限（整格） |
+| `Maximum slope` | `0.78` | 保守坡度；解锁垂直建造后可由原版接受更陡方案 |
+| `Maximum candidates per path` | `72` | 每条路径最多验证的候选数，每帧最多应用并检查一个 |
+| `Show compact status` | `true` | 显示搜索/成功/失败状态 |
+| `Verbose logging` | `false` | 在 `BepInEx/LogOutput.log` 记录候选失败细节 |
+
+> 实际可建高度还受游戏内“垂直建造”等科技、星球地表、地基和建筑端口限制。提高配置上限不等于绕过这些限制。
+
+### 兼容性
+
+- 开发引用：Dyson Sphere Program `0.10.35.29659` 游戏程序集、BepInEx `5.4.21`、.NET Framework 4.7.2。
+- 未使用 IL 改写，也未替换碰撞方法；只有 `DeterminePreviews`、`CheckBuildConditions` 和工具关闭时的 Harmony 后置补丁。
+- 与修改传送带路径/预览的 Mod 通常可共存；若其他 Mod 在本 Mod 之后再次覆盖节点高度，以其执行顺序和原生检查结果为准。
+- 本 Mod 不发送自定义多人网络包。多人游戏中仍由主机执行原有建造与校验；不要把“预览通过”理解为绕过主机反作弊或物品校验。
+- 不新增物品、不修改存档结构、不需要新档，可随时移除。移除后不会破坏已建好的传送带。
+
+### 已知边界
+
+- 机器与端口之间的空间不足以布置坡道时，原版规则会拒绝该路线；此时需要后退一两格再开始拖拽、换一个接入面、增加直线引道，或改用分流/环绕。
+- 极低净空、机器紧贴接口、连续急弯或头顶同时有障碍时，可能没有合法的上升/下降空间。这是预期行为，Mod 会保留原版提示。
+- 下降不能穿过地表、地基或下方建筑；上升不能穿过头顶建筑或超过游戏高度上限。
+- 本版本针对普通传送带拖拽路径（`BuildTool_Path`），不处理分拣器、蓝图粘贴、批量蓝图升级或建筑复制。
+
+### 从源码构建
+
+需要 .NET SDK 8（或能构建 `net472` 的 SDK）。首次还原需要访问 BepInEx NuGet 源。
+
+```bash
+dotnet restore src/BeltOverpass.Plugin/BeltOverpass.Plugin.csproj
+dotnet build src/BeltOverpass.Plugin/BeltOverpass.Plugin.csproj -c Release
+dotnet run --project tests/BeltOverpass.Tests/BeltOverpass.Tests.csproj -c Release
+```
+
+输出：`src/BeltOverpass.Plugin/bin/Release/net472/BeltOverpass.dll`
+
+发布包结构与校验值可通过 GitHub Actions 工作流或本地 `scripts/package.sh` 生成。
+
+### 验证说明
+
+- 已通过当前游戏引用程序集编译，0 警告 / 0 错误。
+- 路径规划核心包含 41 项无 Unity 依赖的回归测试，覆盖半格、多障碍、接口固定、弯道水平、地面/高度上限、坡道不足与原有坡道保留。
+- 当前开发环境没有游戏本体，**尚未进行实机建造验收**。首次在新游戏版本使用时，建议先在测试存档确认：跨机器直行、连续多台机器、下降、转弯后升降、已有传送带接口及点击建造。若原版更新改变内部 API，请查看 Release 的兼容版本说明。
+
+### 许可证
+
+MIT。详见 [LICENSE](LICENSE)。
+
+---
+
+## English
+
+### Overview
+
+When a belt path collides with a building, press **LeftAlt+C**. Belt Overpass searches for a local vertical profile that clears the obstacle and returns to the original height afterwards.
+
+This does **not** disable collisions or force placement. Every candidate is checked by the game's native `BuildTool_Path.CheckBuildConditions()`, including slope, bend, port, item, reach and height-limit rules. If no valid profile exists, the vanilla collision error remains.
+
+### Controls
+
+| Action | Default |
+|---|---|
+| Find a bypass for the current blocked belt | **LeftAlt+C** |
+| Restore the original profile | **LeftAlt+LeftShift+R** |
+
+The hotkeys and behavior are configurable in `BepInEx/config/TatAkat153.BeltOverpass.cfg`. LDBTool is optional and is **not** required.
+
+### Installation
+
+Install BepInEx 5 for Dyson Sphere Program, then place `BeltOverpass.dll` in:
+
+```text
+Dyson Sphere Program/BepInEx/plugins/BeltOverpass/BeltOverpass.dll
+```
+
+The plugin is a single DLL and does not add items or change save data. It can be removed at any time without removing existing belts.
+
+### Compatibility and validation
+
+Built against game assemblies `0.10.35.29659`, BepInEx `5.4.21`, and .NET Framework 4.7.2. The implementation uses Harmony postfixes only; it does not rewrite native collision code or send custom multiplayer packets.
+
+Compilation and 41 geometry regression tests pass. The sandbox does not contain the game, so in-game construction validation is still required. If a route has insufficient straight approach space, blocked headroom, occupied ports or invalid bends, the original collision/error prompt is intentionally preserved.
+
+### License
+
+MIT — see [LICENSE](LICENSE).

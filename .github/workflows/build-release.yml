@@ -1,0 +1,64 @@
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Restore
+        run: dotnet restore BeltOverpass.sln
+      - name: Build
+        run: dotnet build BeltOverpass.sln -c Release --no-restore
+      - name: Test
+        run: dotnet run --project tests/BeltOverpass.Tests/BeltOverpass.Tests.csproj -c Release --no-build
+      - name: Validate metadata
+        run: |
+          python3 - <<'PY'
+          import json, re
+          from pathlib import Path
+          info=json.loads(Path('info.json').read_text())
+          manifest=json.loads(Path('manifest.json').read_text())
+          assert info['author']=='Tat-Akat-153'
+          assert info['guid']=='TatAkat153.BeltOverpass'
+          assert info['version']==manifest['version_number']=='1.0.0'
+          assert info['description'] and info['descriptionEn']
+          assert info['repository'].endswith('/Tat-Akat-153/BeltOverpass')
+          print('Metadata OK:', info['name'], info['version'], info['author'])
+          PY
+      - name: Package
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq zip
+          VERSION="${GITHUB_REF_NAME#v}"
+          bash scripts/package.sh "$VERSION"
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BeltOverpass-dll
+          path: src/BeltOverpass.Plugin/bin/Release/net472/BeltOverpass.dll
+      - name: Resolve release version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: echo "RELEASE_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Belt Overpass ${{ github.ref_name }}
+          body_path: CHANGELOG.md
+          files: |
+            dist/BeltOverpass-${{ env.RELEASE_VERSION }}.zip
+            dist/BeltOverpass-${{ env.RELEASE_VERSION }}.zip.sha256
+            src/BeltOverpass.Plugin/bin/Release/net472/BeltOverpass.dll

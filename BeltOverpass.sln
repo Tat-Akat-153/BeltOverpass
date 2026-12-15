@@ -1,0 +1,43 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{6BF50129-5655-4E2B-BF26-3E0DAC7CAC30}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BeltOverpass.Core", "src\BeltOverpass.Core\BeltOverpass.Core.csproj", "{1C2BBCB2-94C2-4B20-8778-8FB7AE9711F4}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BeltOverpass.Plugin", "src\BeltOverpass.Plugin\BeltOverpass.Plugin.csproj", "{ADA1166E-363A-47CD-8D16-CD407D39A0A4}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{F4309313-47A1-4573-8765-805E82C52B47}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BeltOverpass.Tests", "tests\BeltOverpass.Tests\BeltOverpass.Tests.csproj", "{6716D0F2-937C-454F-8081-C2BC950C2D5E}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{1C2BBCB2-94C2-4B20-8778-8FB7AE9711F4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{1C2BBCB2-94C2-4B20-8778-8FB7AE9711F4}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{1C2BBCB2-94C2-4B20-8778-8FB7AE9711F4}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{1C2BBCB2-94C2-4B20-8778-8FB7AE9711F4}.Release|Any CPU.Build.0 = Release|Any CPU
+		{ADA1166E-363A-47CD-8D16-CD407D39A0A4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{ADA1166E-363A-47CD-8D16-CD407D39A0A4}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{ADA1166E-363A-47CD-8D16-CD407D39A0A4}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{ADA1166E-363A-47CD-8D16-CD407D39A0A4}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6716D0F2-937C-454F-8081-C2BC950C2D5E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6716D0F2-937C-454F-8081-C2BC950C2D5E}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6716D0F2-937C-454F-8081-C2BC950C2D5E}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6716D0F2-937C-454F-8081-C2BC950C2D5E}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{1C2BBCB2-94C2-4B20-8778-8FB7AE9711F4} = {6BF50129-5655-4E2B-BF26-3E0DAC7CAC30}
+		{ADA1166E-363A-47CD-8D16-CD407D39A0A4} = {6BF50129-5655-4E2B-BF26-3E0DAC7CAC30}
+		{6716D0F2-937C-454F-8081-C2BC950C2D5E} = {F4309313-47A1-4573-8765-805E82C52B47}
+	EndGlobalSection
+EndGlobal

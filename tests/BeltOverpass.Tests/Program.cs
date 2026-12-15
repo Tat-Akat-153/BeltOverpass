@@ -1,0 +1,157 @@
+using System;
+using BeltOverpass.Core;
+
+internal static class Program
+{
+    private static int _passed;
+
+    private static void Main()
+    {
+        StraightPathRaisesCollisionNodesAndReturns();
+        LoweringIsChosenWhenConfiguredAndAvailable();
+        FixedPortsNeverMove();
+        JunctionsRemainFlat();
+        InsufficientRampDistanceFails();
+        GroundAndHeightCeilingAreRespected();
+        ExistingSlopeIsPreserved();
+        MultipleCollisionsUseOneProfile();
+        HalfStepIsSupported();
+        ZeroLengthPathIsRejected();
+
+        Console.WriteLine($"PASS: {_passed} tests");
+    }
+
+    private static void StraightPathRaisesCollisionNodesAndReturns()
+    {
+        var nodes = Straight(21, 1.25f, 202f);
+        nodes[9].Collision = nodes[10].Collision = nodes[11].Collision = true;
+        var plan = HeightPlanner.Plan(nodes, Up());
+        Assert(plan.Found, plan.FailureReason);
+        Assert(plan.Radii[0] < 202.001f && Math.Abs(plan.Offsets[0]) < 0.0001f, "start moved");
+        Assert(Math.Abs(plan.Offsets[20]) < 0.0001f, "end did not return to original height");
+        Assert(plan.Levels[10] >= 1, "collision was not raised");
+        for (int i = 1; i < nodes.Length; i++)
+            Assert(Math.Abs(plan.Levels[i] - plan.Levels[i - 1]) <= 1, "ramp exceeds one half-step per grid");
+    }
+
+    private static void LoweringIsChosenWhenConfiguredAndAvailable()
+    {
+        var nodes = Straight(21, 1.25f, 206f);
+        nodes[10].Collision = true;
+        var options = Up();
+        options.Direction = -1;
+        var plan = HeightPlanner.Plan(nodes, options);
+        Assert(plan.Found, plan.FailureReason);
+        Assert(plan.Levels[10] <= -1, "did not lower");
+    }
+
+    private static void FixedPortsNeverMove()
+    {
+        var nodes = Straight(21, 1.25f, 202f);
+        nodes[0].FixedHeight = true;
+        nodes[20].FixedHeight = true;
+        nodes[10].Collision = true;
+        var plan = HeightPlanner.Plan(nodes, Up());
+        Assert(plan.Found, plan.FailureReason);
+        Assert(plan.Levels[0] == 0 && plan.Levels[20] == 0, "fixed endpoint moved");
+    }
+
+    private static void JunctionsRemainFlat()
+    {
+        var nodes = Straight(25, 1.25f, 202f);
+        nodes[12].Junction = true;
+        nodes[10].Collision = true;
+        var plan = HeightPlanner.Plan(nodes, Up());
+        Assert(plan.Found, plan.FailureReason);
+        Assert(plan.Levels[12] == plan.Levels[11] && plan.Levels[12] == plan.Levels[13], "height changes at junction");
+    }
+
+    private static void InsufficientRampDistanceFails()
+    {
+        var nodes = Straight(5, 0.35f, 202f);
+        nodes[2].Collision = true;
+        nodes[1].Junction = nodes[3].Junction = true;
+        var plan = HeightPlanner.Plan(nodes, Up());
+        Assert(!plan.Found, "impossible short ramp unexpectedly succeeded");
+    }
+
+    private static void GroundAndHeightCeilingAreRespected()
+    {
+        var nodes = Straight(15, 1.25f, 202f);
+        for (int i = 0; i < nodes.Length; i++) nodes[i].GroundMinimumRadius = 202.1f;
+        nodes[10].Collision = true;
+        var options = Up();
+        options.AbsoluteMaxRadius = 202.2f;
+        var plan = HeightPlanner.Plan(nodes, options);
+        Assert(!plan.Found, "allowed collision above height ceiling");
+    }
+
+    private static void ExistingSlopeIsPreserved()
+    {
+        var nodes = Straight(15, 1.25f, 202f);
+        for (int i = 0; i < nodes.Length; i++) nodes[i].Radius += i * 0.12f;
+        var before = nodes[7].Radius;
+        nodes[10].Collision = true;
+        var plan = HeightPlanner.Plan(nodes, Up());
+        Assert(plan.Found, plan.FailureReason);
+        Assert(Math.Abs(plan.Radii[7] - before) < 2f, "existing slope was globally flattened");
+    }
+
+    private static void MultipleCollisionsUseOneProfile()
+    {
+        var nodes = Straight(41, 1.25f, 202f);
+        nodes[6].Collision = true;
+        nodes[20].Collision = true;
+        nodes[34].Collision = true;
+        var plan = HeightPlanner.Plan(nodes, Up());
+        Assert(plan.Found, plan.FailureReason);
+        Assert(plan.Levels[6] > 0 && plan.Levels[20] > 0 && plan.Levels[34] > 0, "a collision was not covered");
+        Assert(Math.Abs(plan.Offsets[0]) < 0.001f && Math.Abs(plan.Offsets[40]) < 0.001f, "endpoints changed");
+    }
+
+    private static void HalfStepIsSupported()
+    {
+        var nodes = Straight(21, 1.25f, 202f);
+        nodes[10].Collision = true;
+        var plan = HeightPlanner.Plan(nodes, Up());
+        Assert(plan.Found, plan.FailureReason);
+        bool half = false;
+        foreach (var level in plan.Levels) if (Math.Abs(level) == 1) half = true;
+        Assert(half, "no half-step candidate was used");
+        Assert(Math.Abs(plan.Radii[10] - nodes[10].Radius) <= 8.01f, "unexpected large raise");
+    }
+
+    private static void ZeroLengthPathIsRejected()
+    {
+        var plan = HeightPlanner.Plan(new PathNode[0], Up());
+        Assert(!plan.Found, "empty path accepted");
+    }
+
+    private static PathNode[] Straight(int count, float spacing, float radius)
+    {
+        var nodes = new PathNode[count];
+        for (int i = 0; i < count; i++)
+        {
+            nodes[i] = new PathNode
+            {
+                Radius = radius,
+                GroundMinimumRadius = 202f,
+                HorizontalDistanceToNext = spacing,
+                FixedHeight = i == 0 || i == count - 1,
+                Junction = i == 0 || i == count - 1
+            };
+        }
+        return nodes;
+    }
+
+    private static PlanOptions Up()
+    {
+        return new PlanOptions { Direction = 1, TargetSteps = 1, MaxRaiseSteps = 18, MaxLowerSteps = 9 };
+    }
+
+    private static void Assert(bool condition, string message)
+    {
+        if (!condition) throw new Exception(message);
+        _passed++;
+    }
+}
