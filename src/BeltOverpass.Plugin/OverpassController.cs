@@ -207,7 +207,17 @@ namespace BeltOverpass
         public static bool AfterNativeCheck(BuildTool_Path tool, bool nativeResult)
         {
             if (tool == null || tool.buildPreviews == null) return nativeResult;
-            if (!States.TryGetValue(ToolId(tool), out var state)) return nativeResult;
+            if (!States.TryGetValue(ToolId(tool), out var state))
+            {
+                if (Plugin.AutoTryOnCollision.Value && GamePathAdapter.HasBuildingCollision(tool))
+                {
+                    state = StateFor(tool);
+                    state.TriedAutoForFingerprint = true;
+                    StartSearch(tool, state, false);
+                    PrepareNextPlan(tool, state);
+                }
+                return nativeResult;
+            }
 
             // The original path finished checking. A hotkey or auto request can now use
             // the actual collision nodes rather than guessing from pre-check conditions.

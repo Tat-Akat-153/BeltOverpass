@@ -88,8 +88,7 @@ namespace BeltOverpass
                 // NOTE: for every internal path node, DeterminePreviews assigns
                 // bp.output = buildPreviews[i + 1]. That is an internal segment link,
                 // NOT an external connection. Only object IDs identify a fixed port.
-                bool existingConnection = bp.inputObjId != 0 || bp.outputObjId != 0 ||
-                                          bp.addonObjId != 0 || bp.coverObjId != 0;
+                bool existingConnection = bp.inputObjId != 0 || bp.outputObjId != 0 || bp.addonObjId != 0;
                 bool junction = false;
                 if (i > 0 && i < count - 1)
                 {
