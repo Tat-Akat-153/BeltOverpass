@@ -362,8 +362,9 @@ namespace BeltOverpass
                 return;
             }
 
-            int maxRaise = Mathf.RoundToInt(Plugin.MaxRaiseHeight.Value * 1.5f);
-            int maxLower = Mathf.RoundToInt(Plugin.MaxLowerHeight.Value * 1.5f);
+            // One vanilla height level is 4/3 m; the planner's half-step is 2/3 m.
+            int maxRaise = Mathf.RoundToInt(Plugin.MaxRaiseHeight.Value * 2f);
+            int maxLower = Mathf.RoundToInt(Plugin.MaxLowerHeight.Value * 2f);
 
             if (!state.RepeatCandidate)
                 AdvanceCandidate(state, maxRaise, maxLower);
