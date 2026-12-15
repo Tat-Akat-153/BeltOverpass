@@ -200,9 +200,9 @@ namespace BeltOverpass
 
         public static float HeightLimitRadius(BuildTool_Path tool)
         {
-            float historyMax = 64f;
-            try { historyMax = tool.actionBuild.history.buildMaxHeight + 0.5f; } catch { }
-            return tool.planet.realRadius + Mathf.Min(historyMax, 64f);
+            float heightAboveRadius = 64.5f;
+            try { heightAboveRadius = tool.actionBuild.history.buildMaxHeight + 0.5f; } catch { }
+            return tool.planet.realRadius + Mathf.Min(heightAboveRadius, 64.5f);
         }
     }
 }

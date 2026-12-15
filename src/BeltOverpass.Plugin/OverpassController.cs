@@ -18,6 +18,8 @@ namespace BeltOverpass
         public string Fingerprint;
         public SearchMode Mode;
         public PathNode[] Nodes;
+        public bool[] BaselineCollision;
+        public int PlanningDirection;
         public int CandidateIndex;
         public int Direction;
         public int TargetSteps = 1;
@@ -285,6 +287,9 @@ namespace BeltOverpass
 
             if (condition == EBuildCondition.Collide || condition == EBuildCondition.Covered)
             {
+                // Remember where this direction still hits an obstacle. When the opposite
+                // direction is tried, restore the original collision mask instead of
+                // requiring lowering through a newly discovered overhead obstacle.
                 if (index >= 0 && index < state.Nodes.Length) state.Nodes[index].Collision = true;
             }
             else if (condition == EBuildCondition.TooBendToLift || condition == EBuildCondition.JointCannotLift ||
@@ -316,6 +321,9 @@ namespace BeltOverpass
         private static void StartSearch(BuildTool_Path tool, SearchState state, bool manual)
         {
             state.Nodes = GamePathAdapter.CaptureNodes(tool);
+            state.BaselineCollision = new bool[state.Nodes.Length];
+            for (int i = 0; i < state.Nodes.Length; i++) state.BaselineCollision[i] = state.Nodes[i].Collision;
+            state.PlanningDirection = 0;
             state.CandidateIndex = 0;
             state.Direction = 0;
             state.TargetSteps = 1;
@@ -358,14 +366,28 @@ namespace BeltOverpass
                 AdvanceCandidate(state, maxRaise, maxLower);
             state.RepeatCandidate = false;
 
-            while (state.TargetSteps > (state.Direction > 0 ? maxRaise : maxLower))
+            if (state.PlanningDirection != state.Direction)
             {
-                AdvanceCandidate(state, maxRaise, maxLower);
-                if (state.TargetSteps > Math.Max(maxRaise, maxLower))
+                state.PlanningDirection = state.Direction;
+                if (state.BaselineCollision != null && state.Nodes != null)
                 {
-                    Exhaust(state, "已达到配置的升降高度上限，保留原版碰撞提示");
-                    return;
+                    for (int i = 0; i < state.Nodes.Length && i < state.BaselineCollision.Length; i++)
+                        state.Nodes[i].Collision = state.BaselineCollision[i];
                 }
+                state.FixedNodes = null;
+                state.FailureNode = -1;
+                state.Slope = Math.Min(Plugin.MaxSlope.Value, NativeSlopeLimit(tool));
+            }
+
+            // Skip only the exhausted direction. The opposite direction must still get
+            // every height step; otherwise impossible lowering could hide a valid raise.
+            int guard = 0;
+            while (state.TargetSteps > (state.Direction > 0 ? maxRaise : maxLower) && guard++ < 64)
+                AdvanceCandidate(state, maxRaise, maxLower);
+            if (state.TargetSteps > Math.Max(maxRaise, maxLower))
+            {
+                Exhaust(state, "已达到配置的升降高度上限，保留原版碰撞提示");
+                return;
             }
 
             state.CandidateIndex++;
