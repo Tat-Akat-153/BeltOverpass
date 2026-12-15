@@ -1,6 +1,6 @@
 # Belt Overpass / 传送带立交
 
-**Dyson Sphere Program · BepInEx 5 · 作者 Tat-Akat-153 · v1.0.1**
+**Dyson Sphere Program · BepInEx 5 · 作者 Tat-Akat-153 · v1.0.2**
 
 [English](#english) · [简体中文](#简体中文)
 

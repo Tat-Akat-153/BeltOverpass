@@ -33,7 +33,11 @@ jobs:
           manifest=json.loads(Path('manifest.json').read_text())
           assert info['author']=='Tat-Akat-153'
           assert info['guid']=='TatAkat153.BeltOverpass'
-          assert info['version']==manifest['version_number']=='1.0.0'
+          assert info['version']==manifest['version_number']
+          assert re.fullmatch(r'\d+\.\d+\.\d+', info['version'])
+          plugin=Path('src/BeltOverpass.Plugin/Plugin.cs').read_text()
+          assert f'PluginVersion = "{info["version"]}"' in plugin
+          assert f'<Version>{info["version"]}</Version>' in Path('src/BeltOverpass.Plugin/BeltOverpass.Plugin.csproj').read_text()
           assert info['description'] and info['descriptionEn']
           assert info['repository'].endswith('/Tat-Akat-153/BeltOverpass')
           print('Metadata OK:', info['name'], info['version'], info['author'])
