@@ -66,7 +66,7 @@ namespace BeltOverpass.Core
             for (int i = 0; i < n; i++)
             {
                 var node = nodes[i];
-                int ground = Math.Min(0, (int)Math.Ceiling((node.GroundMinimumRadius - node.Radius - Epsilon) / options.HeightStep));
+                int ground = (int)Math.Ceiling((node.GroundMinimumRadius - node.Radius - Epsilon) / options.HeightStep);
                 int sky = (int)Math.Floor((Math.Min(node.Radius + options.MaxRaiseSteps * options.HeightStep, options.AbsoluteMaxRadius) - node.Radius + Epsilon) / options.HeightStep);
                 int floor = -options.MaxLowerSteps;
                 int lo = Math.Max(floor, ground);

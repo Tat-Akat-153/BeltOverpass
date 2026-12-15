@@ -1,6 +1,6 @@
 {
   "name": "BeltOverpass",
-  "version_number": "1.0.2",
+  "version_number": "1.0.3",
   "website_url": "https://github.com/Tat-Akat-153/BeltOverpass",
   "description": "Press LeftAlt+C when a belt is blocked by buildings to find a verified raise/lower bypass with half-step heights; restores the original height after the obstacle. 传送带被机器挡住时按 LeftAlt+C 自动寻找升降立交，支持半格高度与上下双向比较。",
   "dependencies": [

@@ -23,6 +23,8 @@ namespace BeltOverpass
         public int CandidateIndex;
         public int Direction;
         public int TargetSteps = 1;
+        public int ComparedTargetSteps = -1;
+        public int ValidatedDirections;
         public float Slope;
         public bool[] FixedNodes;
         public HeightPlan Plan;
@@ -274,6 +276,7 @@ namespace BeltOverpass
                 return false;
             }
 
+            state.ValidatedDirections |= state.Direction > 0 ? 1 : 2;
             state.LastFailure = failure ?? "CheckBuildConditions=false";
             state.FailureNode = index;
             state.FailureCondition = condition;
@@ -400,18 +403,18 @@ namespace BeltOverpass
             if (state.Nodes == null || state.Nodes.Length != tool.buildPreviews.Count)
                 state.Nodes = GamePathAdapter.CaptureNodes(tool);
 
-            var options = new PlanOptions
-            {
-                MaxSlope = state.Slope,
-                MaxRaiseSteps = maxRaise,
-                MaxLowerSteps = maxLower,
-                AbsoluteMaxRadius = GamePathAdapter.HeightLimitRadius(tool),
-                PreferLowerOnTie = Plugin.PreferLower.Value,
-                Direction = state.Direction,
-                TargetSteps = state.TargetSteps,
-                AdditionalFixedNodes = state.FixedNodes
-            };
+            var options = CreateOptions(tool, state, maxRaise, maxLower);
 
+            // At a new clearance step, estimate both directions and validate the shorter
+            // expected belt first. The other direction remains queued if native checks reject it.
+            if (!state.RepeatCandidate && state.ComparedTargetSteps != state.TargetSteps && state.TargetSteps <= Math.Min(maxRaise, maxLower))
+            {
+                state.ComparedTargetSteps = state.TargetSteps;
+                int selected = SelectCheaperDirection(state, options, maxRaise, maxLower);
+                if (selected != 0) state.Direction = selected;
+            }
+
+            options.Direction = state.Direction;
             HeightPlan plan = null;
             string lastPlanningFailure = "没有可用的高度剖面";
             float slopeLimit = NativeSlopeLimit(tool);
@@ -461,23 +464,74 @@ namespace BeltOverpass
             state.StatusUntil = Time.realtimeSinceStartup + 8f;
         }
 
+        private static PlanOptions CreateOptions(BuildTool_Path tool, SearchState state, int maxRaise, int maxLower)
+        {
+            return new PlanOptions
+            {
+                MaxSlope = state.Slope,
+                MaxRaiseSteps = maxRaise,
+                MaxLowerSteps = maxLower,
+                AbsoluteMaxRadius = GamePathAdapter.HeightLimitRadius(tool),
+                PreferLowerOnTie = Plugin.PreferLower.Value,
+                Direction = state.Direction,
+                TargetSteps = state.TargetSteps,
+                AdditionalFixedNodes = state.FixedNodes
+            };
+        }
+
+        private static int SelectCheaperDirection(SearchState state, PlanOptions options, int maxRaise, int maxLower)
+        {
+            int first = Plugin.PreferLower.Value ? -1 : 1;
+            if (state.TargetSteps > (first > 0 ? maxRaise : maxLower)) first = -first;
+            int second = -first;
+            if (state.TargetSteps > (second > 0 ? maxRaise : maxLower)) return first;
+
+            var savedDirection = options.Direction;
+            HeightPlan a, b;
+            try
+            {
+                options.Direction = first;
+                a = HeightPlanner.Plan(state.Nodes, options);
+                options.Direction = second;
+                b = HeightPlanner.Plan(state.Nodes, options);
+            }
+            finally { options.Direction = savedDirection; }
+
+            if (!a.Found && !b.Found) return 0;
+            if (!a.Found) return second;
+            if (!b.Found) return first;
+            // EstimatedBeltLength includes the extra radial length of every ramp. Add a
+            // small movement penalty so near-equal cases honor the configured tie break.
+            double ca = a.EstimatedBeltLength + a.AscentSteps * 0.01 + a.DescentSteps * 0.01;
+            double cb = b.EstimatedBeltLength + b.AscentSteps * 0.01 + b.DescentSteps * 0.01;
+            if (Math.Abs(ca - cb) < 0.08) return first;
+            return ca < cb ? first : second;
+        }
+
         private static void AdvanceCandidate(SearchState state, int maxRaise, int maxLower)
         {
             if (state.Direction == 0)
             {
                 state.Direction = Plugin.PreferLower.Value ? -1 : 1;
+                state.ValidatedDirections = 0;
                 return;
             }
 
-            // Test both directions at each required clearance before increasing it.
-            bool triedBoth = state.Direction == (Plugin.PreferLower.Value ? 1 : -1);
-            if (!triedBoth)
+            int currentBit = state.Direction > 0 ? 1 : 2;
+            state.ValidatedDirections |= currentBit;
+
+            // The other direction gets its own native check at the same clearance.
+            int other = -state.Direction;
+            int otherLimit = other > 0 ? maxRaise : maxLower;
+            if ((state.ValidatedDirections & (other > 0 ? 1 : 2)) == 0 && state.TargetSteps <= otherLimit)
             {
-                state.Direction = -state.Direction;
+                state.Direction = other;
                 return;
             }
 
             state.TargetSteps++;
+            state.ValidatedDirections = 0;
+            state.ComparedTargetSteps = -1;
             state.Direction = Plugin.PreferLower.Value ? -1 : 1;
             if (state.TargetSteps > maxRaise && state.TargetSteps > maxLower) return;
         }
