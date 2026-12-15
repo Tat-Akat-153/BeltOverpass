@@ -187,6 +187,13 @@ namespace BeltOverpass
                 return;
             }
 
+            if (state.Mode == SearchMode.Searching && state.Plan == null)
+            {
+                // A geometrically impossible direction is advanced here, one candidate
+                // per native frame, without recursive planning calls.
+                PrepareNextPlan(tool, state);
+            }
+
             if (state.Mode == SearchMode.Searching && state.Plan != null &&
                 state.Plan.Radii.Length == tool.buildPreviews.Count)
             {
@@ -445,18 +452,11 @@ namespace BeltOverpass
 
             if (plan == null || !plan.Found)
             {
-                if (!state.TriedOppositePlanningDirection)
-                {
-                    state.TriedOppositePlanningDirection = true;
-                    state.Direction = -state.Direction;
-                    state.TargetSteps = 1;
-                    state.FixedNodes = null;
-                    state.RepeatCandidate = false;
-                    Plugin.Diagnostic("Current direction has no geometric profile; trying opposite direction.");
-                    PrepareNextPlan(tool, state);
-                    return;
-                }
-                Exhaust(state, lastPlanningFailure + "；保留原版提示");
+                state.Plan = null;
+                state.RepeatCandidate = false;
+                Plugin.Diagnostic("Current direction has no geometric profile; advancing candidate: " + lastPlanningFailure);
+                // AfterNativeCheck will prepare the next candidate on the following frame.
+                // Do not recurse here: long paths and many junctions must never stack overflow.
                 return;
             }
 
