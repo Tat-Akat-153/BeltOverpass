@@ -1,6 +1,6 @@
 # Belt Overpass / 传送带立交
 
-**Dyson Sphere Program · BepInEx 5 · 作者 Tat-Akat-153 · v1.0.9**
+**Dyson Sphere Program · BepInEx 5 · 作者 Tat-Akat-153 · v1.1.0**
 
 [English](#english) · [简体中文](#简体中文)
 
@@ -10,7 +10,7 @@
 
 ### 这是什么
 
-当你拖拽传送带、路径穿过机器并出现“与其他物体碰撞”时，按 **LeftAlt + C**，本 Mod 会在原路径上寻找一条局部升高或降低的路线，绕过障碍后回到原高度。
+当你拖拽传送带、路径穿过机器并出现“与其他物体碰撞”时，按 **一次 LeftAlt + C** 即可。本次拖拽会持续自动搜索：先尝试向上越过障碍，上升无解时自动尝试向下；越过机器并拖出足够引道后自动降回原高度。继续延长路径或遇到更多障碍时**不需要再按第二次**。确认建造、按恢复键或关闭建造工具后，本次自动会话结束。
 
 它**不是强制建造/关闭碰撞**。每个候选高度都会交给游戏原生 `BuildTool_Path.CheckBuildConditions()` 重新检查；碰撞、坡度、弯道、端口、物品、建造范围和科技高度限制仍由原版裁决。找不到合法路径时，保留原来的红色碰撞提示，不会生成穿墙带。
 
@@ -24,11 +24,14 @@
 - 快捷键可在 `BepInEx/config/TatAkat153.BeltOverpass.cfg` 中修改，也可使用 BepInEx 配置管理器。
 - 默认只在按键后尝试。将 `Auto try on collision` 改为 `true` 后，同一条新路径检测到建筑碰撞时会自动尝试一次；失败后不会在同一位置反复扫描。
 - 移动鼠标改变水平路线、切换传送带物品或改变端点后，旧方案自动失效，不会套用到新路径。
-- 成功后直接点击左键建造即可；也可以继续移动鼠标调整路径。
+- 成功后直接点击左键建造即可；也可以继续移动鼠标调整或延长路径，本 Mod 会在本次按键会话内自动重算。
+- 如果机器尚未完全越过、后方还没有下降引道，自由光标末端可能暂时保持抬高；继续向后拖过机器后会自动下降。
 
 ### 特性
 
-- **向上与向下双向搜索**：分别比较实际高度变化、坡道长度和候选验证结果，而不是一律抬高。
+- **一次按键、全程自动**：一次触发后跟随当前拖拽持续工作，直到确认建造、手动恢复或关闭工具。
+- **多障碍阶梯贴合**：不同碰撞点分别学习所需净空；高障碍高、低障碍低，障碍间在坡度允许时下降，不把整条路径抬成同一高度。
+- **向上与向下双向搜索**：默认先向上，上升受头顶空间或高度/坡度限制时自动尝试向下，而不是一律抬高或要求再次按键。
 - **半格高度**：最小高度步长为原版 `4/3` 高度格的一半，即 `2/3` 米；是否能使用仍由原版坡度/连接规则决定。
 - **障碍后回落**：优先只修改碰撞区及其引道，通过后回到该路径原来的高度剖面。
 - **多障碍**：同一条拖拽路径上的多个碰撞点由同一个高度剖面处理。
@@ -65,7 +68,7 @@
 | `Search hotkey` | `LeftAlt+C` | 搜索立交路径 |
 | `Restore original height hotkey` | `LeftAlt+LeftShift+R` | 恢复原高度 |
 | `Auto try on collision` | `false` | 碰撞时自动尝试一次 |
-| `Prefer lower on equal cost` | `true` | 成本相同时优先下降；否则优先上升 |
+| `Prefer lower on equal cost` | `false` | 默认先向上、必要时向下；开启后同代价优先下降 |
 | `Maximum raise (height levels)` | `12` | 相对原路径的上升上限（整格；支持半格搜索） |
 | `Maximum lower (height levels)` | `6` | 相对原路径的下降上限（整格） |
 | `Maximum slope` | `0.78` | 保守坡度；解锁垂直建造后可由原版接受更陡方案 |
@@ -107,7 +110,7 @@ dotnet run --project tests/BeltOverpass.Tests/BeltOverpass.Tests.csproj -c Relea
 ### 验证说明
 
 - 已通过当前游戏引用程序集编译，0 警告 / 0 错误。
-- 路径规划核心包含 47 项无 Unity 依赖的回归测试，覆盖半格、多障碍、接口固定、弯道水平、地面/高度上限、定向净空学习、坡道不足与原有坡道保留。
+- 路径规划核心包含 63 项无 Unity 依赖的回归测试，覆盖半格、多障碍阶梯、一次按键会话、自由末端与回落、接口固定、弯道水平、地面/高度上限、定向净空学习、坡道不足与原有坡道保留。
 - 当前开发环境没有游戏本体，**尚未进行实机建造验收**。首次在新游戏版本使用时，建议先在测试存档确认：跨机器直行、连续多台机器、下降、转弯后升降、已有传送带接口及点击建造。若原版更新改变内部 API，请查看 Release 的兼容版本说明。
 
 ### 许可证
@@ -147,7 +150,7 @@ The plugin is a single DLL and does not add items or change save data. It can be
 
 Built against game assemblies `0.10.35.29659`, BepInEx `5.4.21`, and .NET Framework 4.7.2. The implementation uses Harmony postfixes only; it does not rewrite native collision code or send custom multiplayer packets.
 
-Compilation and 47 geometry regression tests pass. The sandbox does not contain the game, so in-game construction validation is still required. If a route has insufficient straight approach space, blocked headroom, occupied ports or invalid bends, the original collision/error prompt is intentionally preserved.
+Compilation and 63 geometry/interaction regression tests pass. The sandbox does not contain the game, so in-game construction validation is still required. If a route has insufficient straight approach space, blocked headroom, occupied ports or invalid bends, the original collision/error prompt is intentionally preserved.
 
 ### License
 

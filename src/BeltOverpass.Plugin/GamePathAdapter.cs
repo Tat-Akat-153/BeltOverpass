@@ -92,6 +92,11 @@ namespace BeltOverpass
                 // bp.output = buildPreviews[i + 1]. That is an internal segment link,
                 // NOT an external connection. Only object IDs identify a fixed port.
                 bool existingConnection = bp.inputObjId != 0 || bp.outputObjId != 0 || bp.addonObjId != 0;
+                // The cursor end of an unfinished drag has no external port. Keep the
+                // connected start fixed, but let the free end stay elevated when the
+                // obstacle has not yet been fully passed. As the user extends the path,
+                // the same planner adds the descent and returns to the original profile.
+                bool fixedHeight = i == 0 || existingConnection;
                 bool junction = false;
                 if (i > 0 && i < count - 1)
                 {
@@ -125,8 +130,8 @@ namespace BeltOverpass
                     Radius = radius,
                     GroundMinimumRadius = ground,
                     Collision = IsCollision(bp.condition),
-                    FixedHeight = endpoint || existingConnection,
-                    Junction = junction || existingConnection || endpoint,
+                    FixedHeight = fixedHeight,
+                    Junction = junction || existingConnection,
                     HorizontalDistanceToNext = distance
                 };
             }
@@ -135,7 +140,8 @@ namespace BeltOverpass
 
         public static bool IsCollision(EBuildCondition condition)
         {
-            return condition == EBuildCondition.Collide || condition == EBuildCondition.Covered;
+            return condition == EBuildCondition.Collide || condition == EBuildCondition.Covered ||
+                   condition == EBuildCondition.Occupied;
         }
 
         public static bool HasBuildingCollision(BuildTool_Path tool)
@@ -237,6 +243,7 @@ namespace BeltOverpass
                 case EBuildCondition.OutOfVerticalConstructionHeight:
                 case EBuildCondition.NeedGround:
                 case EBuildCondition.MayBeBuried:
+                case EBuildCondition.NeedExport:
                     return true;
                 default:
                     return false;

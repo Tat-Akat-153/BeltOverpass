@@ -15,16 +15,17 @@ namespace BeltOverpass
 
     internal sealed class SearchState
     {
-        public string Fingerprint;
+        public readonly DragOverpassSession DragSession = new DragOverpassSession();
+        public string Fingerprint => DragSession.Fingerprint;
         public SearchMode Mode;
         public PathNode[] Nodes;
         public bool[] BaselineCollision;
         public int PlanningDirection;
         public int CandidateIndex;
+        public bool SearchStarted;
         public int Direction;
         public int TargetSteps = 1;
-        public int ComparedTargetSteps = -1;
-        public int ValidatedDirections;
+        public int BlockedDirections;
         public float Slope;
         public bool[] FixedNodes;
         public HeightPlan Plan;
@@ -41,7 +42,6 @@ namespace BeltOverpass
         public bool CancelRequested;
         public bool CandidateAppliedThisFrame;
         public bool RepeatCandidate;
-        public bool TriedOppositePlanningDirection;
         public bool TriedAutoForFingerprint;
         public string Status;
         public float StatusUntil;
@@ -98,32 +98,48 @@ namespace BeltOverpass
         private static void RequestSearch(BuildTool_Path tool, bool manual)
         {
             var state = StateFor(tool);
-            if (state.Mode == SearchMode.Applied)
+            if (manual)
             {
-                // Let the next native DeterminePreviews rebuild the original path and
-                // run a fresh baseline check before capturing collision nodes again.
-                state.Mode = SearchMode.Idle;
-                state.Plan = null;
-                state.VerifiedRadii = null;
-                state.VerifiedLevels = null;
+                // One press arms the whole drag. It must work from Idle, Exhausted and
+                // Applied; a second press is never needed to continue or to retry.
+                state.DragSession.Arm(state.Fingerprint ?? GamePathAdapter.Fingerprint(tool));
+                state.ManualRequested = true;
+                state.AutoRequested = false;
+                state.CancelRequested = false;
+                if (state.Mode == SearchMode.Applied || state.Mode == SearchMode.Exhausted)
+                {
+                    state.Mode = SearchMode.Idle;
+                    state.Plan = null;
+                    state.VerifiedRadii = null;
+                    state.VerifiedLevels = null;
+                }
+                state.Status = "一次按键已启动：自动上升/下降并在越障后回落…";
+                state.StatusUntil = Time.realtimeSinceStartup + 4f;
+                // The request is consumed by this frame's native CheckBuildConditions,
+                // which captures fresh collision nodes. No second key press is needed.
             }
-            if (manual) state.ManualRequested = true;
-            else state.AutoRequested = true;
-            state.CancelRequested = false;
-            state.Status = "等待原生碰撞结果…";
-            state.StatusUntil = Time.realtimeSinceStartup + 3f;
+            else
+            {
+                state.AutoRequested = true;
+                state.Status = "等待原生碰撞结果…";
+                state.StatusUntil = Time.realtimeSinceStartup + 3f;
+            }
         }
 
         private static void RequestRestore(BuildTool_Path tool)
         {
             var state = StateFor(tool);
             state.RestoreRequested = true;
+            state.DragSession.Disarm();
             state.ManualRequested = false;
             state.AutoRequested = false;
             state.Plan = null;
             state.VerifiedRadii = null;
+            state.VerifiedLevels = null;
+            state.RequiredRaise = null;
+            state.RequiredLower = null;
             state.Mode = SearchMode.Idle;
-            state.Status = "下一帧恢复原高度";
+            state.Status = "已退出自动立交，下一帧恢复原高度";
             state.StatusUntil = Time.realtimeSinceStartup + 2f;
         }
 
@@ -133,6 +149,20 @@ namespace BeltOverpass
             States.Remove(ToolId(tool));
         }
 
+        public static void PathCommitted(BuildTool_Path tool)
+        {
+            if (tool == null || !States.TryGetValue(ToolId(tool), out var state)) return;
+            // A confirmed click ends only this one-press session. Continuous belt
+            // building starts a new native path and must not inherit the old request.
+            state.DragSession.Disarm();
+            state.ManualRequested = false;
+            state.AutoRequested = false;
+            state.Mode = SearchMode.Idle;
+            state.Plan = null;
+            state.VerifiedRadii = null;
+            state.VerifiedLevels = null;
+        }
+
         public static void AfterDeterminePreviews(BuildTool_Path tool)
         {
             if (tool == null || tool.buildPreviews == null || tool.buildPreviews.Count == 0) return;
@@ -140,11 +170,10 @@ namespace BeltOverpass
             string fingerprint = GamePathAdapter.Fingerprint(tool);
             state.CandidateAppliedThisFrame = false;
 
-            if (state.Fingerprint == null) state.Fingerprint = fingerprint;
-            if (state.Fingerprint != fingerprint)
+            bool pathChanged = state.DragSession.Observe(fingerprint);
+            if (pathChanged)
             {
-                bool continuesAfterClick = state.Mode == SearchMode.Applied || state.ManualRequested;
-                state.Fingerprint = fingerprint;
+                bool continueArmed = state.DragSession.Armed;
                 state.Nodes = null;
                 state.Plan = null;
                 state.VerifiedRadii = null;
@@ -154,16 +183,24 @@ namespace BeltOverpass
                 state.FixedNodes = null;
                 state.TriedAutoForFingerprint = false;
                 state.CandidateIndex = 0;
+                state.SearchStarted = false;
                 state.Direction = 0;
                 state.TargetSteps = 1;
+                state.BlockedDirections = 0;
+                state.RepeatCandidate = false;
+                state.ManualRequested = continueArmed;
+                state.AutoRequested = !continueArmed && Plugin.AutoTryOnCollision.Value;
                 state.Mode = SearchMode.Idle;
-                if (continuesAfterClick && Plugin.AutoTryOnCollision.Value)
-                    state.AutoRequested = true;
+                if (continueArmed)
+                    state.Status = "路径已变化，继续自动越障并在通过后回落…";
             }
 
             if (state.RestoreRequested)
             {
                 state.RestoreRequested = false;
+                state.ManualRequested = false;
+                state.AutoRequested = false;
+                state.SearchStarted = false;
                 state.Mode = SearchMode.Idle;
                 state.Plan = null;
                 state.VerifiedRadii = null;
@@ -236,9 +273,26 @@ namespace BeltOverpass
             // the actual collision nodes rather than guessing from pre-check conditions.
             if (!state.CandidateAppliedThisFrame)
             {
-                if (state.ManualRequested || state.AutoRequested)
+                if (state.DragSession.Armed && !state.SearchStarted && state.Mode == SearchMode.Idle &&
+                    GamePathAdapter.SearchFailure(tool, out _, out var pendingCondition, out _) != null &&
+                    pendingCondition == EBuildCondition.NeedExport &&
+                    !GamePathAdapter.HasBuildingCollision(tool))
                 {
-                    bool manual = state.ManualRequested;
+                    // A very short/unfinished drag may report NeedExport before there
+                    // is a route to evaluate. Keep the one-press session armed and wait
+                    // for more path points instead of burning the candidate budget.
+                    state.ManualRequested = false;
+                    state.AutoRequested = false;
+                    if (state.FailureCondition == EBuildCondition.NeedExport)
+                        state.Status = "继续拖过障碍；路径形成后将自动升降并回落";
+                    return nativeResult;
+                }
+
+                bool armedRestart = state.DragSession.Armed && state.Mode == SearchMode.Idle &&
+                                    GamePathAdapter.HasBuildingCollision(tool);
+                if (state.ManualRequested || state.AutoRequested || armedRestart)
+                {
+                    bool manual = state.ManualRequested || state.DragSession.Armed;
                     state.ManualRequested = false;
                     state.AutoRequested = false;
                     if (!manual && state.TriedAutoForFingerprint)
@@ -255,7 +309,7 @@ namespace BeltOverpass
                     else if (manual)
                     {
                         state.Mode = SearchMode.Idle;
-                        state.Status = "当前路径没有需要绕行的建筑碰撞";
+                        state.Status = "当前路径没有需要绕行的建筑碰撞；继续拖动后将自动重试";
                         state.StatusUntil = Time.realtimeSinceStartup + 2.5f;
                     }
                 }
@@ -312,8 +366,21 @@ namespace BeltOverpass
                 return false;
             }
 
-            state.ValidatedDirections |= state.Direction > 0 ? 1 : 2;
             int failedDirection = state.Direction;
+            if (condition == EBuildCondition.OutOfVerticalConstructionHeight ||
+                condition == EBuildCondition.NeedGround || condition == EBuildCondition.MayBeBuried ||
+                condition == EBuildCondition.JointCannotLift)
+                state.BlockedDirections |= failedDirection > 0 ? 1 : 2;
+            if (index >= 0 && state.Nodes != null && index < state.Nodes.Length)
+            {
+                float actualOffset = tool.buildPreviews[index].lpos.magnitude - state.Nodes[index].Radius;
+                int limitSteps = failedDirection > 0
+                    ? Mathf.RoundToInt(Plugin.MaxRaiseHeight.Value * 2f)
+                    : Mathf.RoundToInt(Plugin.MaxLowerHeight.Value * 2f);
+                if (actualOffset * failedDirection >= limitSteps * (2f / 3f) - 0.05f)
+                    state.BlockedDirections |= failedDirection > 0 ? 1 : 2;
+            }
+            state.RepeatCandidate = false;
             state.LastFailure = failure ?? "CheckBuildConditions=false";
             state.FailureNode = index;
             state.FailureCondition = condition;
@@ -325,24 +392,47 @@ namespace BeltOverpass
                 return false;
             }
 
+            if (condition == EBuildCondition.NeedExport)
+            {
+                // This is a path-length/endpoint state, not a rejected height profile.
+                // Keep the one-press session alive; a changed path restarts planning.
+                Exhaust(state, "继续把传送带拖过接口；路径延长后会自动重试");
+                return false;
+            }
+
             if (condition == EBuildCondition.Collide || condition == EBuildCondition.Covered ||
                 condition == EBuildCondition.Occupied)
             {
-                LearnRequiredClearance(tool, state, index, failedDirection);
-                // Let the opposite direction run at this clearance tier before
-                // advancing the whole path to another target height.
-                state.RepeatCandidate = false;
+                int testedLevel = ReadTestedLevel(tool, state, index);
+                int directionLimit = failedDirection > 0
+                    ? Mathf.RoundToInt(Plugin.MaxRaiseHeight.Value * 2f)
+                    : Mathf.RoundToInt(Plugin.MaxLowerHeight.Value * 2f);
+                bool fixedPort = index >= 0 && state.Nodes != null && index < state.Nodes.Length &&
+                                  state.Nodes[index].FixedHeight;
+                if (testedLevel * failedDirection >= directionLimit || fixedPort)
+                {
+                    state.BlockedDirections |= failedDirection > 0 ? 1 : 2;
+                    state.RepeatCandidate = false;
+                }
+                else
+                {
+                    // Keep increasing ONLY this obstacle's nodes by half a step.
+                    // A tall machine may need multiple increments before clearing.
+                    state.RepeatCandidate = true;
+                }
+                LearnRequiredClearance(tool, state, index, failedDirection, testedLevel);
+                LearnAllCollisionClearances(tool, state, failedDirection, directionLimit);
             }
             else if (condition == EBuildCondition.TooBendToLift || condition == EBuildCondition.JointCannotLift ||
                      condition == EBuildCondition.TooBendInBeltJunction)
             {
-                MarkJunctionsFixed(tool, state, index);
-                state.RepeatCandidate = true;
+                state.RepeatCandidate = MarkJunctionsFixed(tool, state, index);
             }
             else if (condition == EBuildCondition.TooSteep)
             {
+                float oldSlope = state.Slope;
                 state.Slope = Math.Max(0.24f, state.Slope * 0.72f);
-                state.RepeatCandidate = true;
+                state.RepeatCandidate = state.Slope < oldSlope - 0.001f;
             }
             else if (condition == EBuildCondition.OutOfVerticalConstructionHeight ||
                      condition == EBuildCondition.NeedGround || condition == EBuildCondition.MayBeBuried)
@@ -355,36 +445,54 @@ namespace BeltOverpass
                 return false;
             }
 
-            PrepareNextPlan(tool, state);
+            // Let the next DeterminePreviews prepare exactly one replacement profile.
+            // Keeping the rejected Plan here would reapply the same radii and skip the
+            // newly learned clearance.
+            state.Plan = null;
             return false;
         }
 
-        private static void LearnRequiredClearance(BuildTool_Path tool, SearchState state, int failedIndex, int direction)
+        private static int ReadTestedLevel(BuildTool_Path tool, SearchState state, int index)
+        {
+            if (index >= 0 && index < tool.buildPreviews.Count && state.Nodes != null && index < state.Nodes.Length)
+            {
+                float testedOffset = tool.buildPreviews[index].lpos.magnitude - state.Nodes[index].Radius;
+                return Mathf.RoundToInt(testedOffset / (2f / 3f));
+            }
+            if (state.Plan != null && index >= 0 && index < state.Plan.Levels.Length)
+                return state.Plan.Levels[index];
+            return state.Direction * state.TargetSteps;
+        }
+
+        private static void LearnRequiredClearance(BuildTool_Path tool, SearchState state, int failedIndex, int direction, int testedLevel)
         {
             int n = tool.buildPreviews.Count;
             if (state.RequiredRaise == null || state.RequiredRaise.Length != n) state.RequiredRaise = new int[n];
             if (state.RequiredLower == null || state.RequiredLower.Length != n) state.RequiredLower = new int[n];
 
-            int from = Math.Max(0, failedIndex);
-            int to = failedIndex >= 0 ? Math.Min(n - 1, failedIndex) : n - 1;
-            for (int i = from; i <= to; i++)
+            int i = failedIndex >= 0 ? failedIndex : 0;
+            if (i < 0 || i >= n) return;
+            if (direction > 0)
+                state.RequiredRaise[i] = Math.Max(state.RequiredRaise[i], testedLevel + 1);
+            else if (direction < 0)
+                state.RequiredLower[i] = Math.Max(state.RequiredLower[i], -testedLevel + 1);
+        }
+
+        private static void LearnAllCollisionClearances(BuildTool_Path tool, SearchState state, int direction, int directionLimit)
+        {
+            for (int i = 0; i < tool.buildPreviews.Count; i++)
             {
-                int testedLevel;
-                if (i < tool.buildPreviews.Count && state.Nodes != null && i < state.Nodes.Length)
+                if (!GamePathAdapter.IsCollision(tool.buildPreviews[i].condition)) continue;
+                int level = ReadTestedLevel(tool, state, i);
+                if (level * direction >= directionLimit)
                 {
-                    float testedOffset = tool.buildPreviews[i].lpos.magnitude - state.Nodes[i].Radius;
-                    testedLevel = Mathf.RoundToInt(testedOffset / (2f / 3f));
+                    state.BlockedDirections |= direction > 0 ? 1 : 2;
+                    state.RepeatCandidate = false;
                 }
                 else
                 {
-                    testedLevel = state.Plan != null && i < state.Plan.Levels.Length
-                        ? state.Plan.Levels[i]
-                        : direction * state.TargetSteps;
+                    LearnRequiredClearance(tool, state, i, direction, level);
                 }
-                if (direction > 0)
-                    state.RequiredRaise[i] = Math.Max(state.RequiredRaise[i], testedLevel + 1);
-                else if (direction < 0)
-                    state.RequiredLower[i] = Math.Max(state.RequiredLower[i], -testedLevel + 1);
             }
         }
 
@@ -395,10 +503,11 @@ namespace BeltOverpass
             for (int i = 0; i < state.Nodes.Length; i++) state.BaselineCollision[i] = state.Nodes[i].Collision;
             state.PlanningDirection = 0;
             state.CandidateIndex = 0;
+            state.BlockedDirections = 0;
+            state.SearchStarted = true;
             state.Direction = 0;
             state.TargetSteps = 1;
             state.FixedNodes = null;
-            state.TriedOppositePlanningDirection = false;
             state.Plan = null;
             state.VerifiedRadii = null;
             state.VerifiedLevels = null;
@@ -437,16 +546,13 @@ namespace BeltOverpass
 
             if (!state.RepeatCandidate)
                 AdvanceCandidate(state, maxRaise, maxLower);
+            // RepeatCandidate is consumed here: the learned per-node clearance is
+            // already stored in RequiredRaise/RequiredLower for this next profile.
             state.RepeatCandidate = false;
 
-            // Skip only the exhausted direction. The opposite direction must still get
-            // every height step; otherwise impossible lowering could hide a valid raise.
-            int guard = 0;
-            while (state.TargetSteps > (state.Direction > 0 ? maxRaise : maxLower) && guard++ < 64)
-                AdvanceCandidate(state, maxRaise, maxLower);
-            if (state.TargetSteps > Math.Max(maxRaise, maxLower))
+            if ((state.BlockedDirections & 3) == 3)
             {
-                Exhaust(state, "已达到配置的升降高度上限，保留原版碰撞提示");
+                Exhaust(state, "上升和下降均无可行高度剖面，保留原版碰撞提示");
                 return;
             }
 
@@ -462,14 +568,8 @@ namespace BeltOverpass
 
             var options = CreateOptions(tool, state, maxRaise, maxLower);
 
-            // At a new clearance step, estimate both directions and validate the shorter
-            // expected belt first. The other direction remains queued if native checks reject it.
-            if (!state.RepeatCandidate && state.ComparedTargetSteps != state.TargetSteps && state.TargetSteps <= Math.Min(maxRaise, maxLower))
-            {
-                state.ComparedTargetSteps = state.TargetSteps;
-                int selected = SelectCheaperDirection(state, options, maxRaise, maxLower);
-                if (selected != 0) state.Direction = selected;
-            }
+            if (state.CandidateIndex == 1 && state.PlanningDirection == 0)
+                state.Direction = ChooseInitialDirection(state, CreateOptions(tool, state, maxRaise, maxLower));
 
             if (state.PlanningDirection != state.Direction)
             {
@@ -523,13 +623,16 @@ namespace BeltOverpass
             if (plan == null || !plan.Found)
             {
                 state.Plan = null;
-                state.ValidatedDirections |= state.Direction > 0 ? 1 : 2;
-                // AdvanceCandidate can switch to the opposite direction or increase the
-                // clearance tier. Do not endlessly retry an identical geometric profile.
+                int directionBit = state.Direction > 0 ? 1 : 2;
+                state.BlockedDirections |= directionBit;
                 state.RepeatCandidate = false;
-                Plugin.Diagnostic("Current direction has no geometric profile; advancing candidate: " + lastPlanningFailure);
-                // AfterDeterminePreviews prepares the next candidate on the following frame.
-                // Do not recurse here: long paths and many junctions must never stack overflow.
+                Plugin.Diagnostic("Current direction has no geometric profile; trying the other direction: " + lastPlanningFailure);
+                if ((state.BlockedDirections & 3) == 3)
+                {
+                    Exhaust(state, "上升和下降都没有足够的引道或净空，保留原版碰撞提示");
+                    return;
+                }
+                // AfterDeterminePreviews prepares the opposite direction next frame.
                 return;
             }
 
@@ -549,67 +652,71 @@ namespace BeltOverpass
                 PreferLowerOnTie = Plugin.PreferLower.Value,
                 Direction = state.Direction,
                 TargetSteps = state.TargetSteps,
+                UsePerNodeClearance = true,
                 AdditionalFixedNodes = state.FixedNodes,
                 RequiredRaiseSteps = state.RequiredRaise,
                 RequiredLowerSteps = state.RequiredLower
             };
         }
 
-        private static int SelectCheaperDirection(SearchState state, PlanOptions options, int maxRaise, int maxLower)
+        private static int ChooseInitialDirection(SearchState state, PlanOptions options)
         {
-            int first = Plugin.PreferLower.Value ? -1 : 1;
-            if (state.TargetSteps > (first > 0 ? maxRaise : maxLower)) first = -first;
-            int second = -first;
-            if (state.TargetSteps > (second > 0 ? maxRaise : maxLower)) return first;
-
-            var savedDirection = options.Direction;
-            HeightPlan a, b;
+            int preferred = Plugin.PreferLower.Value ? -1 : 1;
+            int other = -preferred;
+            var saved = options.Direction;
             try
             {
-                options.Direction = first;
-                a = HeightPlanner.Plan(state.Nodes, options);
-                options.Direction = second;
-                b = HeightPlanner.Plan(state.Nodes, options);
+                options.Direction = preferred;
+                var a = HeightPlanner.Plan(state.Nodes, options);
+                options.Direction = other;
+                var b = HeightPlanner.Plan(state.Nodes, options);
+                if (!a.Found && b.Found) return other;
+                if (a.Found && b.Found)
+                {
+                    // Preserve the requested raise-first behavior unless lowering is
+                    // materially shorter; small differences honor the tie-break config.
+                    double ca = a.EstimatedBeltLength + a.AscentSteps * 0.01 + a.DescentSteps * 0.01;
+                    double cb = b.EstimatedBeltLength + b.AscentSteps * 0.01 + b.DescentSteps * 0.01;
+                    if (cb + 0.35 < ca) return other;
+                }
+                return preferred;
             }
-            finally { options.Direction = savedDirection; }
-
-            if (!a.Found && !b.Found) return 0;
-            if (!a.Found) return second;
-            if (!b.Found) return first;
-            // EstimatedBeltLength includes the extra radial length of every ramp. Add a
-            // small movement penalty so near-equal cases honor the configured tie break.
-            double ca = a.EstimatedBeltLength + a.AscentSteps * 0.01 + a.DescentSteps * 0.01;
-            double cb = b.EstimatedBeltLength + b.AscentSteps * 0.01 + b.DescentSteps * 0.01;
-            if (Math.Abs(ca - cb) < 0.08) return first;
-            return ca < cb ? first : second;
+            catch
+            {
+                return preferred;
+            }
+            finally { options.Direction = saved; }
         }
 
         private static void AdvanceCandidate(SearchState state, int maxRaise, int maxLower)
         {
+            int preferred = Plugin.PreferLower.Value ? -1 : 1;
             if (state.Direction == 0)
             {
-                state.Direction = Plugin.PreferLower.Value ? -1 : 1;
-                state.ValidatedDirections = 0;
+                state.Direction = preferred;
+                state.TargetSteps = 1;
                 return;
             }
 
-            // ValidatedDirections is set ONLY after a native check (or after a
-            // geometrically impossible profile has been rejected), never when a
-            // candidate is merely queued. Cost comparison may switch the first
-            // direction, so marking it here could skip the other direction.
+            int currentBit = state.Direction > 0 ? 1 : 2;
             int other = -state.Direction;
-            int otherLimit = other > 0 ? maxRaise : maxLower;
-            if ((state.ValidatedDirections & (other > 0 ? 1 : 2)) == 0 && state.TargetSteps <= otherLimit)
+            int otherBit = other > 0 ? 1 : 2;
+            if ((state.BlockedDirections & currentBit) != 0)
             {
+                if ((state.BlockedDirections & otherBit) != 0)
+                {
+                    Exhaust(state, "上升和下降均无可行高度剖面，保留原版碰撞提示");
+                    return;
+                }
                 state.Direction = other;
+                state.TargetSteps = 1;
+                state.RepeatCandidate = false;
                 return;
             }
 
+            // Only a safety/display tier. Actual clearance is learned independently
+            // for each colliding node and is never copied to unrelated obstacles.
             state.TargetSteps++;
-            state.ValidatedDirections = 0;
-            state.ComparedTargetSteps = -1;
-            state.Direction = Plugin.PreferLower.Value ? -1 : 1;
-            if (state.TargetSteps > maxRaise && state.TargetSteps > maxLower) return;
         }
 
         private static bool MarkJunctionsFixed(BuildTool_Path tool, SearchState state, int failedIndex)
@@ -667,7 +774,8 @@ namespace BeltOverpass
         public static bool IsSearchActive(BuildTool_Path tool)
         {
             return tool != null && States.TryGetValue(ToolId(tool), out var state) &&
-                   (state.Mode == SearchMode.Searching || state.ManualRequested || state.AutoRequested);
+                   (state.Mode == SearchMode.Searching || state.ManualRequested || state.AutoRequested ||
+                    state.DragSession.Armed);
         }
 
         public static string GetCursorStatus(BuildTool_Path tool)
@@ -675,7 +783,7 @@ namespace BeltOverpass
             if (!Plugin.ShowStatus.Value || tool == null) return null;
             if (!States.TryGetValue(ToolId(tool), out var state)) return null;
             if (state.Mode == SearchMode.Applied || state.Mode == SearchMode.Searching ||
-                state.ManualRequested || state.AutoRequested) return state.Status;
+                state.ManualRequested || state.AutoRequested || state.DragSession.Armed) return state.Status;
             return Time.realtimeSinceStartup <= state.StatusUntil ? state.Status : null;
         }
 

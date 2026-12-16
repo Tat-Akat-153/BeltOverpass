@@ -4,14 +4,14 @@
   "internalName": "BeltOverpass",
   "guid": "TatAkat153.BeltOverpass",
   "namespace": "TatAkat153.BeltOverpass",
-  "version": "1.0.9",
-  "versionNumber": "1.0.9",
+  "version": "1.1.0",
+  "versionNumber": "1.1.0",
   "author": "Tat-Akat-153",
   "authors": [
     "Tat-Akat-153"
   ],
-  "description": "传送带穿过机器并提示与其他物体碰撞时，按 LeftAlt+C 自动寻找局部升高或降低的立交路径，越过障碍后回到原高度。支持半格高度、上下双向代价比较、多障碍、弯道与端口限制；找不到路径时保留原版碰撞提示。",
-  "descriptionEn": "Press LeftAlt+C on a blocked belt path to find a local raise-or-lower bypass. The belt returns to its original height after clearing the building. Supports half height steps, both raising and lowering, multiple obstacles, curves and port constraints. If no valid route exists, the vanilla collision error is preserved.",
+  "description": "传送带穿过机器并提示碰撞时，只需按一次 LeftAlt+C：本次拖拽会持续自动寻找升高或降低的立交路径，继续延长或遇到更多障碍无需再按。默认先向上，无解时尝试向下，越过障碍并拖出引道后回到原高度。多个障碍按各自净空形成阶梯，不统一抬到最高；支持半格、弯道与端口限制。找不到合法路径时保留原版碰撞提示。",
+  "descriptionEn": "Press LeftAlt+C once on a blocked belt path: the current drag keeps searching automatically as you extend it or meet more obstacles. It tries raising first, then lowering if needed, and returns to the original height after clearance. Multiple obstacles receive independent clearances for a stepped profile instead of one flat maximum-height bridge. Supports half steps, curves and port constraints. If no valid route exists, the vanilla collision error is preserved.",
   "summary": "为被机器挡住的传送带自动寻找可验证的局部升降立交。 / Automatic verified vertical bypasses for blocked belts.",
   "homepage": "https://github.com/Tat-Akat-153/BeltOverpass",
   "repository": "https://github.com/Tat-Akat-153/BeltOverpass",
@@ -76,6 +76,8 @@
     }
   ],
   "features": [
+    "One hotkey press follows the entire current drag until commit, restore or close",
+    "Stepped independent clearance for multiple obstacles",
     "Per-path native collision verification with full-path physics activation",
     "Per-node directional clearance learning",
     "Raise and lower candidates compared by movement cost",
@@ -93,7 +95,7 @@
   "testedGameVersion": "0.10.35.29659",
   "validation": {
     "compilation": "0 warnings, 0 errors",
-    "coreRegressionTests": 47,
+    "coreRegressionTests": 63,
     "inGameConstructionTested": false,
     "note": "No game installation was available in the development sandbox. Native API compilation and geometry tests pass; in-game construction validation remains recommended."
   }

@@ -19,6 +19,9 @@ internal static class Program
         LearnedClearanceIsPerNodeAndDirectional();
         OppositeDirectionDoesNotInheritRaiseObstacle();
         LearnedClearanceAboveLimitFails();
+        DifferentObstaclesKeepDifferentClearance();
+        FreeCursorEndMayRemainElevated();
+        OnePressSessionFollowsPathUntilCommittedOrRestored();
         ZeroLengthPathIsRejected();
 
         Console.WriteLine($"PASS: {_passed} tests");
@@ -161,6 +164,61 @@ internal static class Program
         options.RequiredRaiseSteps[10] = 4;
         var plan = HeightPlanner.Plan(nodes, options);
         Assert(!plan.Found, "learned clearance beyond configured maximum was accepted");
+    }
+
+    private static void DifferentObstaclesKeepDifferentClearance()
+    {
+        var nodes = Straight(61, 1.25f, 202f);
+        nodes[12].Collision = true;
+        nodes[45].Collision = true;
+        var options = Up();
+        options.UsePerNodeClearance = true;
+        options.TargetSteps = 8;
+        options.RequiredRaiseSteps = new int[nodes.Length];
+        // The second machine needed four half-steps; the first only one.
+        options.RequiredRaiseSteps[45] = 4;
+        var plan = HeightPlanner.Plan(nodes, options);
+        Assert(plan.Found, plan.FailureReason);
+        Assert(plan.Levels[45] >= 4, "tall obstacle did not keep its learned clearance");
+        Assert(plan.Levels[12] < plan.Levels[45], "all obstacles were flattened to the highest clearance");
+        Assert(plan.Levels[30] < plan.Levels[45], "path did not descend between separated obstacles");
+    }
+
+    private static void FreeCursorEndMayRemainElevated()
+    {
+        var nodes = Straight(6, 1.25f, 202f);
+        for (int i = 1; i < nodes.Length; i++) nodes[i].FixedHeight = false;
+        nodes[0].FixedHeight = true;
+        // The obstacle reaches the free cursor end: there is no post-obstacle
+        // approach yet, so the unfinished path may remain temporarily elevated.
+        nodes[5].Collision = true;
+        var options = Up();
+        var plan = HeightPlanner.Plan(nodes, options);
+        Assert(plan.Found, plan.FailureReason);
+        Assert(plan.Levels[0] == 0, "connected start moved");
+        Assert(plan.Levels[5] > 0, "free cursor end was incorrectly forced back to the original height");
+
+        var extended = Straight(21, 1.25f, 202f);
+        for (int i = 1; i < extended.Length; i++) extended[i].FixedHeight = false;
+        extended[0].FixedHeight = true;
+        extended[5].Collision = true;
+        var returned = HeightPlanner.Plan(extended, options);
+        Assert(returned.Found, returned.FailureReason);
+        Assert(returned.Levels[20] == 0, "extended path did not descend after clearing the obstacle");
+    }
+
+    private static void OnePressSessionFollowsPathUntilCommittedOrRestored()
+    {
+        var session = new DragOverpassSession();
+        session.Arm("path-1");
+        Assert(session.Armed, "hotkey did not arm the session");
+        Assert(!session.Observe("path-1"), "unchanged path reported a change");
+        Assert(session.Observe("path-2"), "extended path was not observed");
+        Assert(session.Armed, "path extension cancelled the one-press session");
+        session.Disarm();
+        Assert(!session.Armed, "commit/restore did not end the session");
+        Assert(session.Observe("path-3"), "new path was not tracked after disarm");
+        Assert(!session.Armed, "observing a new path unexpectedly re-armed the session");
     }
 
     private static void ZeroLengthPathIsRejected()

@@ -12,7 +12,7 @@ namespace BeltOverpass
     {
         public const string PluginGuid = "TatAkat153.BeltOverpass";
         public const string PluginName = "Belt Overpass";
-        public const string PluginVersion = "1.0.9";
+        public const string PluginVersion = "1.1.0";
         public const string GameVersion = "0.10.35.29659";
 
         internal static Plugin Instance { get; private set; }
@@ -43,8 +43,8 @@ namespace BeltOverpass
                 "恢复当前路径的原始高度。默认 LeftAlt+LeftShift+R。 / Restore the original belt profile.");
             AutoTryOnCollision = Config.Bind("Behavior", "Auto try on collision", false,
                 "开启后，检测到机器碰撞时自动尝试一次；失败后不会在同一路径上反复搜索。 / Automatically try once when a building collision is detected.");
-            PreferLower = Config.Bind("Behavior", "Prefer lower on equal cost", true,
-                "上下方案成本相同时优先降低高度；关闭则优先升高。 / Prefer lowering when costs are equal; otherwise prefer raising.");
+            PreferLower = Config.Bind("Behavior", "Prefer lower on equal cost", false,
+                "默认 false：先自动向上找，上升无解或成本明显更高时再尝试下降；开启后同代价优先下降。 / false starts with raising and tries lowering when needed; true prefers lowering on equal cost.");
             MaxRaiseHeight = Config.Bind("Limits", "Maximum raise (height levels)", 12f,
                 new ConfigDescription("相对当前路径最多升高多少个原版高度格；支持半格，实际还受科技与游戏高度上限约束。", new AcceptableValueRange<float>(0.5f, 48f)));
             MaxLowerHeight = Config.Bind("Limits", "Maximum lower (height levels)", 6f,

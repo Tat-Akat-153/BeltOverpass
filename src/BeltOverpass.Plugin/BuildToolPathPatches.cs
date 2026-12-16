@@ -38,6 +38,15 @@ namespace BeltOverpass
         }
     }
 
+    [HarmonyPatch(typeof(BuildTool_Path), nameof(BuildTool_Path.CreatePrebuilds))]
+    internal static class CreatePrebuildsPatch
+    {
+        private static void Postfix(BuildTool_Path __instance)
+        {
+            OverpassController.PathCommitted(__instance);
+        }
+    }
+
     [HarmonyPatch(typeof(BuildTool_Path), nameof(BuildTool_Path._OnClose))]
     internal static class PathClosePatch
     {

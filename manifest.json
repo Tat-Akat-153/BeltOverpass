@@ -1,8 +1,8 @@
 {
   "name": "BeltOverpass",
-  "version_number": "1.0.9",
+  "version_number": "1.1.0",
   "website_url": "https://github.com/Tat-Akat-153/BeltOverpass",
-  "description": "Press LeftAlt+C when a belt is blocked by buildings to find a verified raise/lower bypass with half-step heights; restores the original height after the obstacle. 传送带被机器挡住时按 LeftAlt+C 自动寻找升降立交，支持半格高度与上下双向比较。",
+  "description": "Press LeftAlt+C once: the current drag automatically finds a verified raise/lower bypass and returns to height after clearance. Stepped clearance for multiple obstacles, half steps. 传送带被挡住时只按一次即可持续自动绕行；多障碍阶梯升降、支持半格，越过之后回落。",
   "dependencies": [
     "xiaoye97-BepInEx-5.4.17"
   ]

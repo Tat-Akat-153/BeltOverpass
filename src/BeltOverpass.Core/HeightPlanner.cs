@@ -3,6 +3,37 @@ using System.Collections.Generic;
 
 namespace BeltOverpass.Core
 {
+    /// <summary>
+    /// One explicit hotkey invocation. The session stays armed while the user extends
+    /// the current drag, then ends when a path is committed, restored or closed.
+    /// This type has no Unity dependency so the interaction lifecycle can be tested.
+    /// </summary>
+    public sealed class DragOverpassSession
+    {
+        public bool Armed { get; private set; }
+        public string Fingerprint { get; private set; }
+
+        public void Arm(string fingerprint)
+        {
+            Armed = true;
+            Fingerprint = fingerprint;
+        }
+
+        /// <summary>Returns true when an already observed path changed.</summary>
+        public bool Observe(string fingerprint)
+        {
+            if (Fingerprint == fingerprint) return false;
+            bool hadPrevious = Fingerprint != null;
+            Fingerprint = fingerprint;
+            return hadPrevious;
+        }
+
+        public void Disarm()
+        {
+            Armed = false;
+        }
+    }
+
     /// <summary>One native belt preview node, expressed in planet-relative radial units.</summary>
     public struct PathNode
     {
@@ -28,6 +59,12 @@ namespace BeltOverpass.Core
         public int Direction;
         /// <summary>Required clearance displacement at collision nodes, in half steps.</summary>
         public int TargetSteps = 1;
+        /// <summary>
+        /// Controller mode: every original collision starts at one half-step and only
+        /// the node that still collides learns a larger clearance. TargetSteps is not
+        /// applied globally in this mode, which preserves stepped multi-obstacle paths.
+        /// </summary>
+        public bool UsePerNodeClearance;
         public bool[] AdditionalFixedNodes;
         /// <summary>Per-node minimum raise learned from native collision checks.</summary>
         public int[] RequiredRaiseSteps;
@@ -84,15 +121,28 @@ namespace BeltOverpass.Core
                 {
                     // Learned constraints are directional: hitting an overhead obstacle
                     // while raised must not force that same node to keep rising.
-                    if (options.Direction > 0 && options.RequiredRaiseSteps != null && i < options.RequiredRaiseSteps.Length)
-                        lo = Math.Max(lo, Math.Max(0, options.RequiredRaiseSteps[i]));
-                    if (options.Direction < 0 && options.RequiredLowerSteps != null && i < options.RequiredLowerSteps.Length)
-                        hi = Math.Min(hi, -Math.Max(0, options.RequiredLowerSteps[i]));
+                    int learnedRaise = 0;
+                    int learnedLower = 0;
+                    if (options.RequiredRaiseSteps != null && i < options.RequiredRaiseSteps.Length)
+                        learnedRaise = Math.Max(0, options.RequiredRaiseSteps[i]);
+                    if (options.RequiredLowerSteps != null && i < options.RequiredLowerSteps.Length)
+                        learnedLower = Math.Max(0, options.RequiredLowerSteps[i]);
 
-                    if (node.Collision && options.Direction > 0)
-                        lo = Math.Max(lo, options.TargetSteps);
-                    else if (node.Collision && options.Direction < 0)
-                        hi = Math.Min(hi, -options.TargetSteps);
+                    int initialClearance = options.UsePerNodeClearance ? 1 : options.TargetSteps;
+                    if (options.Direction > 0)
+                    {
+                        if (learnedRaise > 0)
+                            lo = Math.Max(lo, learnedRaise);
+                        else if (node.Collision)
+                            lo = Math.Max(lo, initialClearance);
+                    }
+                    else if (options.Direction < 0)
+                    {
+                        if (learnedLower > 0)
+                            hi = Math.Min(hi, -learnedLower);
+                        else if (node.Collision)
+                            hi = Math.Min(hi, -initialClearance);
+                    }
                 }
 
                 if (lo > hi) return Failure($"节点 {i} 没有足够的升降空间（允许 {lo}..{hi}，地面差 {node.GroundMinimumRadius - node.Radius:0.####}）");
