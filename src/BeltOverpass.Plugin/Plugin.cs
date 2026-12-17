@@ -12,7 +12,7 @@ namespace BeltOverpass
     {
         public const string PluginGuid = "TatAkat153.BeltOverpass";
         public const string PluginName = "Belt Overpass";
-        public const string PluginVersion = "1.3.0";
+        public const string PluginVersion = "1.3.1";
         public const string GameVersion = "0.10.35.29659";
 
         internal static Plugin Instance { get; private set; }

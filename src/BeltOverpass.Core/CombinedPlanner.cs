@@ -20,7 +20,7 @@ namespace BeltOverpass.Core
         public int[] LateralCells;
         /// <summary>Per obstacle side (+1/-1); 0 means the default side.</summary>
         public int[] LateralSide;
-        /// <summary>Per obstacle taper on the approach side; 0 means the automatic taper.</summary>
+        /// <summary>Per obstacle taper on the approach side; 0 automatic, -1 none (start at the obstacle), &gt;0 explicit.</summary>
         public int[] LateralTaper;
         /// <summary>Per obstacle taper on the far side; 0 follows the approach taper.</summary>
         public int[] LateralTaperOut;
@@ -154,7 +154,7 @@ namespace BeltOverpass.Core
                 if (chosen.RangeFirst <= previousRangeLast && chosen.Mode == BypassMode.Lateral)
                 {
                     // Shorten the ramp-in until it fits behind the previous span.
-                    while (chosen.RangeFirst <= previousRangeLast && chosen.Taper > 1)
+                    while (chosen.RangeFirst <= previousRangeLast && chosen.Taper > 0)
                         chosen = WithTaper(chosen, chosen.Taper - 1, chosen.TaperOut);
                 }
                 if (chosen.RangeFirst <= previousRangeLast && spans.Count > 0)
@@ -247,23 +247,36 @@ namespace BeltOverpass.Core
 
             int maxTaper = Math.Max(1, lateral.MaxTaper);
             int requestedIn = At(options.LateralTaper, first);
-            if (requestedIn <= 0) requestedIn = Math.Max(1, (int)Math.Ceiling(cells / 0.65f));
-            requestedIn = Math.Max(1, Math.Min(requestedIn, maxTaper));
-            int requestedOut = At(options.LateralTaperOut, first);
-            if (requestedOut <= 0) requestedOut = requestedIn;
-            requestedOut = Math.Max(1, Math.Min(requestedOut, maxTaper));
-
-            bool endFree = !nodes[n - 1].FixedHeight;
-            int taperIn = requestedIn;
-            while (taperIn > 1 && first - taperIn < 1) taperIn--;
+            int autoTaper = Math.Max(1, (int)Math.Ceiling(cells / 0.65f));
+            int taperIn;
+            if (requestedIn < 0)
+            {
+                // Explicitly start the offset at the obstacle, past a nearby bend.
+                taperIn = 0;
+            }
+            else
+            {
+                if (requestedIn == 0) requestedIn = autoTaper;
+                requestedIn = Math.Max(1, Math.Min(requestedIn, maxTaper));
+                taperIn = requestedIn;
+                // A bend or the start can be too close to the obstacle for a ramp-in; moving
+                // the start of the offset forward (taper 0) lets the bypass begin right at the
+                // obstacle without shifting the fixed start or the bend.
+                while (taperIn > 0 && first - taperIn < 1) taperIn--;
+            }
             if (first - taperIn < 1)
             {
                 reason = $"障碍 {first}..{last} 两侧没有足够的引道";
                 return false;
             }
+            int requestedOut = At(options.LateralTaperOut, first);
+            if (requestedOut <= 0)
+                requestedOut = requestedIn > 0 ? Math.Min(requestedIn, maxTaper) : Math.Min(autoTaper, maxTaper);
+            requestedOut = Math.Max(1, Math.Min(requestedOut, maxTaper));
 
             int taperOut;
             int rangeLast;
+            bool endFree = !nodes[n - 1].FixedHeight;
             if (last + requestedOut <= n - 2)
             {
                 taperOut = requestedOut;

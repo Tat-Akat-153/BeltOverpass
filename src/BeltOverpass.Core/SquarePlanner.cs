@@ -153,19 +153,24 @@ namespace BeltOverpass.Core
                 return false;
             }
 
-            int ascentFoot = Foot(nodes, first - 1, -1, Shift(options.AscentShift, first), options.MinRadius);
+            int ascentFoot = Foot(nodes, first - 1, -1, Shift(options.AscentShift, first), options.MinRadius, false);
+            if (ascentFoot < 0)
+                ascentFoot = Foot(nodes, first - 1, -1, Shift(options.AscentShift, first), options.MinRadius, true);
             if (ascentFoot < 0)
             {
                 reason = $"障碍 {first}..{last} 之前没有可竖起的位置";
                 return false;
             }
-            int descentFoot = Foot(nodes, last + 1, 1, Shift(options.DescentShift, first), options.MinRadius);
+            int descentFoot = Foot(nodes, last + 1, 1, Shift(options.DescentShift, first), options.MinRadius, false);
+            if (descentFoot < 0)
+                descentFoot = Foot(nodes, last + 1, 1, Shift(options.DescentShift, first), options.MinRadius, true);
             // The raised run needs one node for the top of each column.
             if (descentFoot >= 0)
             {
                 for (int guard = 0; descentFoot - ascentFoot < 3 && guard <= options.MaxColumnShift; guard++)
                 {
-                    int next = Foot(nodes, descentFoot + 1, 1, 0, options.MinRadius);
+                    int next = Foot(nodes, descentFoot + 1, 1, 0, options.MinRadius, false);
+                    if (next < 0) next = Foot(nodes, descentFoot + 1, 1, 0, options.MinRadius, true);
                     if (next < 0) break;
                     descentFoot = next;
                 }
@@ -191,7 +196,8 @@ namespace BeltOverpass.Core
             // stays level with its predecessor; step the foot outward until that fits.
             while (freeEnd && liftEnd - ascentFoot < 2)
             {
-                int wider = Foot(nodes, ascentFoot - 1, -1, 0, options.MinRadius);
+                int wider = Foot(nodes, ascentFoot - 1, -1, 0, options.MinRadius, false);
+                if (wider < 0) wider = Foot(nodes, ascentFoot - 1, -1, 0, options.MinRadius, true);
                 if (wider < 0)
                 {
                     reason = $"障碍 {first}..{last} 之后没有可落下的位置";
@@ -354,13 +360,14 @@ namespace BeltOverpass.Core
         /// Nearest node that can carry a column: a free, straight, unraised ground node
         /// whose neighbour towards the obstacle can be lifted. Scans away from the obstacle.
         /// </summary>
-        private static int Foot(IList<PathNode> nodes, int start, int step, int extraShift, float[] minRadius)
+        private static int Foot(IList<PathNode> nodes, int start, int step, int extraShift, float[] minRadius,
+            bool allowLiftedJunction)
         {
             int n = nodes.Count;
             int index = -1;
             for (int i = start; i >= 1 && i <= n - 2; i += step)
             {
-                if (CanCarry(nodes, i, step, minRadius))
+                if (CanCarry(nodes, i, step, minRadius, allowLiftedJunction))
                 {
                     index = i;
                     break;
@@ -368,18 +375,23 @@ namespace BeltOverpass.Core
             }
             if (index < 0 || extraShift <= 0) return index;
             for (int i = index + step * extraShift; i >= 1 && i <= n - 2; i += step)
-                if (CanCarry(nodes, i, step, minRadius)) return i;
+                if (CanCarry(nodes, i, step, minRadius, allowLiftedJunction)) return i;
             return -1;
         }
 
-        private static bool CanCarry(IList<PathNode> nodes, int foot, int step, float[] minRadius)
+        private static bool CanCarry(IList<PathNode> nodes, int foot, int step, float[] minRadius,
+            bool allowLiftedJunction)
         {
             int top = foot - step;
             if (top < 1 || top > nodes.Count - 2) return false;
             var ground = nodes[foot];
             if (ground.FixedHeight || ground.Junction || NeedsRaise(nodes, foot, minRadius)) return false;
             var lifted = nodes[top];
-            return !lifted.FixedHeight && !lifted.Junction;
+            if (lifted.FixedHeight) return false;
+            // A bend as the column top is only a last resort: the column replaces the
+            // corner, so the search first keeps going forward past the bend for a clean
+            // straight node and only falls back to the bend itself when none exists.
+            return allowLiftedJunction || !lifted.Junction;
         }
 
         private static SquarePlan Failure(string reason) =>

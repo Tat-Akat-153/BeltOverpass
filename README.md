@@ -1,6 +1,6 @@
 # Belt Overpass / 传送带立交
 
-**Dyson Sphere Program · BepInEx 5 · 作者 Tat-Akat-153 · v1.3.0**
+**Dyson Sphere Program · BepInEx 5 · 作者 Tat-Akat-153 · v1.3.1**
 
 [English](#english) · [简体中文](#简体中文)
 
@@ -118,7 +118,7 @@ dotnet run --project tests/BeltOverpass.Tests/BeltOverpass.Tests.csproj -c Relea
 ### 验证说明
 
 - 已通过当前游戏引用程序集编译，0 警告 / 0 错误。
-- 路径规划核心包含 169 项无 Unity 依赖的回归测试，覆盖半格、多障碍阶梯、一次按键会话、自由末端与回落、接口固定、弯道水平、地面/高度上限、定向净空学习、坡道不足、原有坡道保留、垂直台阶对齐、楼梯削切、末端抬高、混合避障与相邻范围冲突处理。
+- 路径规划核心包含 181 项无 Unity 依赖的回归测试，覆盖半格、多障碍阶梯、一次按键会话、自由末端与回落、接口固定、弯道水平、地面/高度上限、定向净空学习、坡道不足、原有坡道保留、垂直台阶对齐、楼梯削切、末端抬高、混合避障、相邻范围冲突、起点/转弯紧邻障碍时偏移起点前移与继续向前搜索。
 - **尚未进行实机建造验收**。首次在新游戏版本使用时，建议先在测试存档确认：跨机器直行、连续多台机器、下降、转弯后升降、已有传送带接口及点击建造，并分别确认垂直上下与连按两次的斜坡模式。若原版更新改变内部 API，请查看 Release 的兼容版本说明。
 
 ### 许可证
@@ -159,7 +159,7 @@ The plugin is a single DLL and does not add items or change save data. It can be
 
 Built against game assemblies `0.10.35.29659`, BepInEx `5.4.21`, and .NET Framework 4.7.2. The implementation uses Harmony postfixes only; it does not rewrite native collision code or send custom multiplayer packets.
 
-Compilation and 169 geometry/interaction regression tests pass. In-game construction validation is still required. If a route has insufficient straight approach space, blocked headroom, occupied ports or invalid bends, the original collision/error prompt is intentionally preserved.
+Compilation and 181 geometry/interaction regression tests pass. In-game construction validation is still required. If a route has insufficient straight approach space, blocked headroom, occupied ports or invalid bends, the original collision/error prompt is intentionally preserved.
 
 ### License
 

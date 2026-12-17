@@ -514,6 +514,21 @@ namespace BeltOverpass
             }
 
             CombinedSpan span = FindSpan(plan, index);
+            if (span == null && (condition == EBuildCondition.TooBend || condition == EBuildCondition.TooBendToLift ||
+                                 condition == EBuildCondition.TooClose || condition == EBuildCondition.TooBendInBeltJunction ||
+                                 condition == EBuildCondition.JointCannotLift))
+            {
+                // A ramp with no room before the obstacle can bend the node just outside its range.
+                foreach (var candidate in plan.Spans)
+                {
+                    if (candidate.Mode != BypassMode.Lateral) continue;
+                    if (index == candidate.RangeFirst - 1 || index == candidate.RangeLast + 1)
+                    {
+                        span = candidate;
+                        break;
+                    }
+                }
+            }
             if (span == null)
             {
                 if (GamePathAdapter.IsCollision(condition) && index >= 0 && index < state.RouteMinRadius.Length)
@@ -691,11 +706,22 @@ namespace BeltOverpass
                 }
                 else
                 {
-                    int maxIn = Math.Min(MaxLateralTaper, Math.Max(1, span.ObstacleFirst - 1));
-                    int nextIn = span.Taper + 1;
-                    if (nextIn <= maxIn)
+                    int maxIn = Math.Min(MaxLateralTaper, Math.Max(0, span.ObstacleFirst - 1));
+                    if (span.Taper > 0 && span.Taper < maxIn)
                     {
-                        state.LateralTaper[first] = nextIn;
+                        state.LateralTaper[first] = span.Taper + 1;
+                        return;
+                    }
+                    if (span.Taper > 0)
+                    {
+                        // The bend is too close to the obstacle for a ramp-in; move the start
+                        // of the sideways offset forward so the bypass begins at the obstacle.
+                        state.LateralTaper[first] = -1;
+                        return;
+                    }
+                    if (span.Taper == 0 && maxIn > 0 && state.LateralTaper[first] != -1)
+                    {
+                        state.LateralTaper[first] = 1;
                         return;
                     }
                 }

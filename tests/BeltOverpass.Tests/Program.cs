@@ -38,6 +38,9 @@ internal static class Program
         VerticalFreeEndExtendsPlateau();
         LateralFreeEndKeepsFullOffset();
         CombinedConflictShrinksPreviousLateral();
+        LateralCanStartAtFirstMovableNode();
+        VerticalFallsBackToBendTopWhenNoStraightFoot();
+        CombinedMixesStartLateralAndLaterVertical();
         ZeroLengthPathIsRejected();
 
         Console.WriteLine($"PASS: {_passed} tests");
@@ -505,6 +508,53 @@ internal static class Program
             "previous sideways ramp was not shortened to free room");
         Assert(plan.Spans[1].Mode == BypassMode.Vertical && plan.Spans[1].RangeFirst == 16,
             "second obstacle lost its vertical span");
+    }
+
+    private static void LateralCanStartAtFirstMovableNode()
+    {
+        var nodes = Straight(14, 1.25f, 202f);
+        for (int i = 1; i < nodes.Length; i++) nodes[i].FixedHeight = false;
+        nodes[1].Collision = nodes[2].Collision = nodes[3].Collision = true;
+        var plan = CombinedPlanner.Plan(nodes, new CombinedOptions());
+        Assert(plan.Found, plan.FailureReason);
+        Assert(plan.Spans[0].Mode == BypassMode.Lateral, "start-adjacent obstacle was not bypassed sideways");
+        Assert(plan.Spans[0].Taper == 0 && plan.Spans[0].RangeFirst == 1,
+            "sideways offset did not begin at the first movable node");
+        Assert(Math.Abs(plan.LateralOffsets[0]) < 0.001f, "fixed start node was moved sideways");
+        Assert(Math.Abs(plan.LateralOffsets[1] - 1.25f) < 0.001f, "first movable node is not at full offset");
+    }
+
+    private static void VerticalFallsBackToBendTopWhenNoStraightFoot()
+    {
+        var nodes = Straight(14, 1.25f, 202f);
+        for (int i = 1; i < nodes.Length; i++) nodes[i].FixedHeight = false;
+        nodes[2].Collision = nodes[3].Collision = true;
+        nodes[2].Junction = true;
+        var options = new SquareOptions();
+        var plan = SquarePlanner.Plan(nodes, options);
+        Assert(plan.Found, plan.FailureReason);
+        var span = plan.Spans[0];
+        Assert(span.AscentFoot == 1, "search did not fall back to the bend-adjacent foot");
+        Assert(plan.Anchors[2] == 1, "bend node is not replaced by the column top");
+    }
+
+    private static void CombinedMixesStartLateralAndLaterVertical()
+    {
+        // Mirrors the in-game case: the drag starts right next to a first obstacle, then a
+        // free stretch leads to a bend and a row of machines.
+        var nodes = Straight(32, 1.25f, 202f);
+        nodes[0].FixedHeight = true;
+        for (int i = 1; i < nodes.Length; i++) nodes[i].FixedHeight = false;
+        nodes[nodes.Length - 1].Junction = false;
+        for (int i = 1; i <= 5; i++) nodes[i].Collision = true;
+        nodes[10].Junction = true;
+        for (int i = 10; i <= 25; i++) nodes[i].Collision = true;
+        var plan = CombinedPlanner.Plan(nodes, new CombinedOptions());
+        Assert(plan.Found, plan.FailureReason);
+        Assert(plan.Spans.Count == 2, "expected two obstacle spans");
+        Assert(plan.Spans[0].Mode == BypassMode.Lateral && plan.Spans[0].Taper == 0,
+            "start-adjacent obstacle did not start its sideways offset at the first movable node");
+        Assert(plan.Spans[1].Mode == BypassMode.Vertical, "bend-adjacent machine row did not use vertical bypass");
     }
 
     private static PathNode[] Straight(int count, float spacing, float radius)
