@@ -13,6 +13,14 @@ namespace BeltOverpass
         Exhausted
     }
 
+    /// <summary>Which kind of route the current search is testing.</summary>
+    internal enum RoutePhase
+    {
+        None,
+        Combined,
+        Ramp
+    }
+
     internal sealed class SearchState
     {
         public readonly DragOverpassSession DragSession = new DragOverpassSession();
@@ -27,10 +35,6 @@ namespace BeltOverpass
         public int TargetSteps = 1;
         /// <summary>The user asked for ramps for this session (double hotkey press).</summary>
         public bool ForceRamp;
-        /// <summary>The native check refused a vertical step, so this search stays on ramps.</summary>
-        public bool VerticalRejected;
-        /// <summary>The current search plans vertical jumps instead of ramps.</summary>
-        public bool VerticalMode;
         public int BlockedDirections;
         public float Slope;
         public bool[] FixedNodes;
@@ -39,7 +43,6 @@ namespace BeltOverpass
         public int FailureNode = -1;
         public EBuildCondition FailureCondition;
         public Vector3[] VerifiedPositions;
-        public int[] VerifiedLevels;
         public int[] RequiredRaise;
         public int[] RequiredLower;
         public bool ManualRequested;
@@ -52,11 +55,28 @@ namespace BeltOverpass
         public string Status;
         public float StatusUntil;
         public int LastAppliedFrame = -1;
+
+        // Combined per-obstacle bypass (vertical climb vs sideways offset, shorter wins).
+        public RoutePhase Phase;
+        public CombinedPlan Combined;
+        public int CombinedCandidates;
+        public float[] RouteMinRadius;
+        public int[] AscentShift;
+        public int[] DescentShift;
+        public int[] TopFailures;
+        public int[] ForcedMode;
+        public int[] LateralCells;
+        public int[] LateralSide;
+        public int[] LateralTaper;
+        public int[] LateralTaperOut;
+        public int LastRejectedSignature;
     }
 
     internal static class OverpassController
     {
         private const float DoublePressWindow = 0.35f;
+        private const int CombinedCandidateLimit = 96;
+        private const int MaxLateralTaper = 8;
         private static readonly Dictionary<int, SearchState> States = new Dictionary<int, SearchState>();
         private static float _lastSearchPress = -10f;
         private static GUIStyle _statusStyle;
@@ -117,14 +137,12 @@ namespace BeltOverpass
                 // Applied; a second press is never needed to continue or to retry.
                 state.DragSession.Arm(state.Fingerprint ?? GamePathAdapter.Fingerprint(tool));
                 state.ForceRamp = forceRamp;
-                state.VerticalRejected = false;
-                state.VerticalMode = false;
                 // A press restarts planning so the chosen mode applies to the next
                 // candidate instead of the one already applied this frame.
+                ResetRoute(state);
                 state.Mode = SearchMode.Idle;
                 state.Plan = null;
                 state.VerifiedPositions = null;
-                state.VerifiedLevels = null;
                 state.RequiredRaise = null;
                 state.RequiredLower = null;
                 state.FixedNodes = null;
@@ -141,7 +159,7 @@ namespace BeltOverpass
                 state.Status = forceRamp
                     ? "两次按键：本次拖拽改用斜坡…"
                     : GamePathAdapter.VerticalConstructionUnlocked(tool)
-                        ? "一次按键：垂直上下（0.35 秒内连按两次改用斜坡）…"
+                        ? "一次按键：每段障碍取上下/左右中更短的方案（0.35 秒内连按两次改用斜坡）…"
                         : "一次按键：斜坡（未解锁垂直建造科技）…";
                 state.StatusUntil = Time.realtimeSinceStartup + 4f;
                 // The request is consumed by this frame's native CheckBuildConditions,
@@ -163,11 +181,9 @@ namespace BeltOverpass
             state.ManualRequested = false;
             state.AutoRequested = false;
             state.ForceRamp = false;
-            state.VerticalRejected = false;
-            state.VerticalMode = false;
+            ResetRoute(state);
             state.Plan = null;
             state.VerifiedPositions = null;
-            state.VerifiedLevels = null;
             state.RequiredRaise = null;
             state.RequiredLower = null;
             state.Mode = SearchMode.Idle;
@@ -190,12 +206,27 @@ namespace BeltOverpass
             state.ManualRequested = false;
             state.AutoRequested = false;
             state.ForceRamp = false;
-            state.VerticalRejected = false;
-            state.VerticalMode = false;
+            ResetRoute(state);
             state.Mode = SearchMode.Idle;
             state.Plan = null;
             state.VerifiedPositions = null;
-            state.VerifiedLevels = null;
+        }
+
+        private static void ResetRoute(SearchState state)
+        {
+            state.Phase = RoutePhase.None;
+            state.Combined = null;
+            state.CombinedCandidates = 0;
+            state.RouteMinRadius = null;
+            state.AscentShift = null;
+            state.DescentShift = null;
+            state.TopFailures = null;
+            state.ForcedMode = null;
+            state.LateralCells = null;
+            state.LateralSide = null;
+            state.LateralTaper = null;
+            state.LateralTaperOut = null;
+            state.LastRejectedSignature = 0;
         }
 
         public static void AfterDeterminePreviews(BuildTool_Path tool)
@@ -210,9 +241,9 @@ namespace BeltOverpass
             {
                 bool continueArmed = state.DragSession.Armed;
                 state.Nodes = null;
+                ResetRoute(state);
                 state.Plan = null;
                 state.VerifiedPositions = null;
-                state.VerifiedLevels = null;
                 state.RequiredRaise = null;
                 state.RequiredLower = null;
                 state.FixedNodes = null;
@@ -227,7 +258,7 @@ namespace BeltOverpass
                 state.AutoRequested = !continueArmed && Plugin.AutoTryOnCollision.Value;
                 state.Mode = SearchMode.Idle;
                 if (continueArmed)
-                    state.Status = "路径已变化，继续自动越障并在通过后回落…";
+                    state.Status = "路径已变化，继续自动避障并在通过后回落…";
             }
 
             if (state.RestoreRequested)
@@ -237,6 +268,7 @@ namespace BeltOverpass
                 state.AutoRequested = false;
                 state.SearchStarted = false;
                 state.Mode = SearchMode.Idle;
+                ResetRoute(state);
                 state.Plan = null;
                 state.VerifiedPositions = null;
                 state.Status = "已恢复原高度";
@@ -248,6 +280,7 @@ namespace BeltOverpass
             {
                 state.CancelRequested = false;
                 state.Mode = SearchMode.Idle;
+                ResetRoute(state);
                 state.Plan = null;
                 state.VerifiedPositions = null;
                 state.Status = "已取消自动绕行";
@@ -264,21 +297,16 @@ namespace BeltOverpass
                 return;
             }
 
-            if (state.Mode == SearchMode.Searching && state.Plan == null)
+            if (state.Mode == SearchMode.Searching && !HasCandidate(state))
             {
-                // A geometrically impossible direction is advanced here, one candidate
-                // per native frame, without recursive planning calls.
+                // One replacement route per native frame, never recursive planning calls.
                 PrepareNextPlan(tool, state);
             }
 
-            if (state.Mode == SearchMode.Searching && state.Plan != null &&
-                state.Plan.Radii.Length == tool.buildPreviews.Count)
+            if (state.Mode == SearchMode.Searching && HasCandidate(state) &&
+                CandidateLength(state) == tool.buildPreviews.Count)
             {
-                if (state.VerticalMode && state.Plan.VerticalAnchors != null)
-                    GamePathAdapter.ApplyVerticalProfile(tool, state.Plan.Radii, state.Plan.Levels,
-                        state.Plan.VerticalAnchors);
-                else
-                    GamePathAdapter.ApplyRadii(tool, state.Plan.Radii);
+                ApplyCandidate(tool, state);
                 state.CandidateAppliedThisFrame = true;
                 state.LastAppliedFrame = tool.frame;
             }
@@ -323,7 +351,7 @@ namespace BeltOverpass
                     state.ManualRequested = false;
                     state.AutoRequested = false;
                     if (state.FailureCondition == EBuildCondition.NeedExport)
-                        state.Status = "继续拖过障碍；路径形成后将自动升降并回落";
+                        state.Status = "继续拖过障碍；路径形成后将自动避障并回落";
                     return nativeResult;
                 }
 
@@ -354,8 +382,8 @@ namespace BeltOverpass
                 }
                 else if (state.Mode == SearchMode.Applied)
                 {
-                    // The path was rebuilt without our radii (for example after an external
-                    // refresh). Do not claim that the old verified profile is still active.
+                    // The path was rebuilt without our positions (for example after an
+                    // external refresh). Do not claim that the old profile is still active.
                     state.Mode = SearchMode.Idle;
                     state.VerifiedPositions = null;
                 }
@@ -371,7 +399,9 @@ namespace BeltOverpass
             }
 
             state.CandidateAppliedThisFrame = false;
-            if (state.Plan == null)
+            string failure = GamePathAdapter.SearchFailure(tool, out int index, out var condition, out bool geometryFailure);
+            bool accepted = nativeResult && failure == null;
+            if (state.Mode == SearchMode.Searching && !HasCandidate(state))
             {
                 // A hotkey press restarted the search while this candidate was being
                 // verified. Keep the request for the next frame, where the native
@@ -383,20 +413,11 @@ namespace BeltOverpass
             // search even when automatic mode is disabled.
             state.ManualRequested = false;
             state.AutoRequested = false;
-            string failure = GamePathAdapter.SearchFailure(tool, out int index, out var condition, out bool geometryFailure);
-            if (nativeResult && failure == null)
+
+            if (accepted)
             {
-                state.Mode = SearchMode.Applied;
-                // CheckBuildConditions may nudge a preview by 2/3 m while resolving
-                // belt-to-belt overlaps. Preserve the exact radii the game accepted;
-                // reapplying the pre-check plan next frame would undo that adjustment.
-                state.VerifiedPositions = GamePathAdapter.CaptureAppliedPositions(tool);
-                state.VerifiedLevels = (int[])state.Plan.Levels.Clone();
-                state.Status = DescribeSuccess(state.Plan, state.VerticalMode);
-                state.StatusUntil = Time.realtimeSinceStartup + 6f;
-                state.LastFailure = null;
-                Plugin.Diagnostic($"Verified candidate #{state.CandidateIndex}, cost={state.Plan.Cost}, changed={state.Plan.ChangedNodes}");
-                return true;
+                if (state.Mode == SearchMode.Applied) return true;
+                return AcceptCandidate(tool, state);
             }
 
             if (state.Mode == SearchMode.Applied)
@@ -404,14 +425,310 @@ namespace BeltOverpass
                 // Existing solution became invalid because a building/inventory/world state
                 // changed. Never leave a stale profile on a confirmable preview.
                 state.VerifiedPositions = null;
-                state.VerifiedLevels = null;
                 state.Mode = SearchMode.Idle;
                 state.ManualRequested = false;
                 state.AutoRequested = Plugin.AutoTryOnCollision.Value && GamePathAdapter.IsCollision(condition);
                 state.TriedAutoForFingerprint = false;
+                ResetRoute(state);
                 return false;
             }
 
+            state.LastFailure = failure ?? "CheckBuildConditions=false";
+            state.FailureNode = index;
+            state.FailureCondition = condition;
+            if (state.Phase == RoutePhase.Combined) return RejectCombined(tool, state, index, condition, geometryFailure);
+            return RejectRamp(tool, state, index, condition, geometryFailure);
+        }
+
+        private static bool HasCandidate(SearchState state)
+        {
+            if (state.Phase == RoutePhase.Combined) return state.Combined != null;
+            return state.Phase == RoutePhase.Ramp && state.Plan != null;
+        }
+
+        private static int CandidateLength(SearchState state)
+        {
+            if (state.Phase == RoutePhase.Combined) return state.Combined.Radii.Length;
+            return state.Plan.Radii.Length;
+        }
+
+        private static void ApplyCandidate(BuildTool_Path tool, SearchState state)
+        {
+            if (state.Phase == RoutePhase.Combined)
+                GamePathAdapter.ApplyCombinedProfile(tool, state.Combined.Radii, state.Combined.Anchors, state.Combined.LateralOffsets);
+            else
+                GamePathAdapter.ApplyRadii(tool, state.Plan.Radii);
+        }
+
+        private static bool AcceptCandidate(BuildTool_Path tool, SearchState state)
+        {
+            // CheckBuildConditions may nudge a preview by 2/3 m while resolving belt-to-belt
+            // overlaps. Preserve the exact positions the game accepted; reapplying the
+            // pre-check route next frame would undo that adjustment.
+            state.VerifiedPositions = GamePathAdapter.CaptureAppliedPositions(tool);
+            state.Mode = SearchMode.Applied;
+            state.LastFailure = null;
+            state.LastRejectedSignature = 0;
+            state.StatusUntil = Time.realtimeSinceStartup + 6f;
+
+            if (state.Phase == RoutePhase.Combined)
+            {
+                var plan = state.Combined;
+                state.Combined = null;
+                state.Phase = RoutePhase.None;
+                state.Status = DescribeCombined(plan);
+                Plugin.Diagnostic($"Verified combined route: vertical={plan.VerticalCount}, lateral={plan.LateralCount}, cost={plan.TotalCost:0.###}");
+                return true;
+            }
+
+            state.Phase = RoutePhase.None;
+            state.Status = DescribeRamp(state.Plan);
+            Plugin.Diagnostic($"Verified ramp candidate #{state.CandidateIndex}, cost={state.Plan.Cost}, changed={state.Plan.ChangedNodes}");
+            return true;
+        }
+
+        private static bool RejectCombined(BuildTool_Path tool, SearchState state, int index,
+            EBuildCondition condition, bool geometryFailure)
+        {
+            var plan = state.Combined;
+            state.Combined = null;
+            if (plan != null) state.LastRejectedSignature = PlanSignature(plan);
+            Plugin.Diagnostic($"Reject combined #{state.CombinedCandidates}: {condition} at {index}");
+
+            if (!geometryFailure)
+            {
+                Exhaust(state, "原路径还有与高度无关的限制：" + condition);
+                return false;
+            }
+            if (condition == EBuildCondition.NeedExport)
+            {
+                // This is a path-length/endpoint state, not a rejected bypass profile.
+                // Keep the one-press session alive; a changed path restarts planning.
+                Exhaust(state, "继续把传送带拖过接口；路径延长后会自动重试");
+                return false;
+            }
+            if (plan == null)
+            {
+                FallbackToRamp(tool, state, "避障方案已失效");
+                return false;
+            }
+
+            CombinedSpan span = FindSpan(plan, index);
+            if (span == null)
+            {
+                if (GamePathAdapter.IsCollision(condition) && index >= 0 && index < state.RouteMinRadius.Length)
+                {
+                    float applied = index < tool.buildPreviews.Count
+                        ? tool.buildPreviews[index].lpos.magnitude
+                        : state.Nodes[index].Radius;
+                    state.RouteMinRadius[index] = Math.Max(applied, state.RouteMinRadius[index]) + 2f / 3f;
+                    return false;
+                }
+                FallbackToRamp(tool, state, "避障范围外仍被拒绝：" + condition);
+                return false;
+            }
+
+            if (span.Mode == BypassMode.Vertical)
+                HandleVerticalReject(tool, state, span, index, condition);
+            else
+                HandleLateralReject(tool, state, span, index, condition);
+            return false;
+        }
+
+        private static CombinedSpan FindSpan(CombinedPlan plan, int index)
+        {
+            if (plan == null || index < 0) return null;
+            foreach (var span in plan.Spans)
+                if (index >= span.RangeFirst && index <= span.RangeLast) return span;
+            return null;
+        }
+
+        private static void HandleVerticalReject(BuildTool_Path tool, SearchState state, CombinedSpan span,
+            int index, EBuildCondition condition)
+        {
+            int first = span.ObstacleFirst;
+            if (GamePathAdapter.IsCollision(condition))
+            {
+                if (index == span.AscentFoot || index == span.DescentFoot)
+                {
+                    ShiftColumn(tool, state, span, index == span.AscentFoot);
+                    return;
+                }
+                if (index == span.AscentFoot + 1 || index == span.DescentFoot - 1)
+                {
+                    // The top of a column: raise the run once, then move the column if it stays blocked.
+                    if (index >= 0 && index < state.TopFailures.Length && state.TopFailures[index] == 0)
+                    {
+                        state.TopFailures[index] = 1;
+                        RaiseNode(state, tool, index);
+                        return;
+                    }
+                    if (index >= 0 && index < state.TopFailures.Length) state.TopFailures[index] = 0;
+                    ShiftColumn(tool, state, span, index == span.AscentFoot + 1);
+                    return;
+                }
+                if (index >= 0 && index < state.RouteMinRadius.Length)
+                {
+                    RaiseNode(state, tool, index);
+                    return;
+                }
+                FallbackToRamp(tool, state, "碰撞节点无效");
+                return;
+            }
+            if (condition == EBuildCondition.TooBend || condition == EBuildCondition.TooBendToLift ||
+                condition == EBuildCondition.JointCannotLift || condition == EBuildCondition.TooBendInBeltJunction ||
+                condition == EBuildCondition.TooClose)
+            {
+                bool ascent = Math.Abs(index - span.AscentFoot) <= Math.Abs(index - span.DescentFoot);
+                ShiftColumn(tool, state, span, ascent);
+                return;
+            }
+            if (condition == EBuildCondition.OutOfVerticalConstructionHeight ||
+                condition == EBuildCondition.NeedGround || condition == EBuildCondition.MayBeBuried)
+            {
+                ForceLateral(tool, state, first, "垂直空间不足：" + condition);
+                return;
+            }
+            FallbackToRamp(tool, state, "垂直避障被拒绝：" + condition);
+        }
+
+        private static void RaiseNode(SearchState state, BuildTool_Path tool, int index)
+        {
+            float applied = index < tool.buildPreviews.Count
+                ? tool.buildPreviews[index].lpos.magnitude
+                : state.Nodes[index].Radius;
+            state.RouteMinRadius[index] = Math.Max(applied, state.RouteMinRadius[index]) + 2f / 3f;
+        }
+
+        private static void ShiftColumn(BuildTool_Path tool, SearchState state, CombinedSpan span, bool ascent)
+        {
+            int first = span.ObstacleFirst;
+            if (first < 0 || first >= state.AscentShift.Length)
+            {
+                FallbackToRamp(tool, state, "升降位置无效");
+                return;
+            }
+            int[] shifts = ascent ? state.AscentShift : state.DescentShift;
+            if (shifts[first] < Plugin.MaxColumnShift.Value)
+            {
+                shifts[first]++;
+                return;
+            }
+            ForceLateral(tool, state, first, "升降位置被挡，已挪到极限");
+        }
+
+        private static void ForceLateral(BuildTool_Path tool, SearchState state, int first, string reason)
+        {
+            if (first >= 0 && first < state.ForcedMode.Length && state.ForcedMode[first] != 2)
+            {
+                state.ForcedMode[first] = 2;
+                state.AscentShift[first] = 0;
+                state.DescentShift[first] = 0;
+                state.TopFailures[first] = 0;
+                state.LateralTaper[first] = 0;
+                state.LateralTaperOut[first] = 0;
+                return;
+            }
+            FallbackToRamp(tool, state, reason);
+        }
+
+        private static void HandleLateralReject(BuildTool_Path tool, SearchState state, CombinedSpan span,
+            int index, EBuildCondition condition)
+        {
+            int first = span.ObstacleFirst;
+            if (first < 0 || first >= state.LateralCells.Length)
+            {
+                FallbackToRamp(tool, state, "左右避障位置无效");
+                return;
+            }
+            if (GamePathAdapter.IsCollision(condition))
+            {
+                int nextCells = span.Cells + 1;
+                if (nextCells <= Math.Max(1, Plugin.MaxLateralCells.Value))
+                {
+                    state.LateralCells[first] = nextCells;
+                    return;
+                }
+                // Out of cells on this side: try the other side from one cell.
+                if (span.Side > 0 && state.ForcedMode[first] != 1)
+                {
+                    state.LateralSide[first] = -1;
+                    state.LateralCells[first] = 1;
+                    return;
+                }
+                if (state.ForcedMode[first] == 0)
+                {
+                    // Both sides are not enough: switch this obstacle back to vertical.
+                    state.ForcedMode[first] = 1;
+                    state.LateralCells[first] = 0;
+                    state.LateralSide[first] = 0;
+                    state.LateralTaper[first] = 0;
+                    state.LateralTaperOut[first] = 0;
+                    return;
+                }
+                FallbackToRamp(tool, state, "左右避障两侧都已用尽");
+                return;
+            }
+            if (condition == EBuildCondition.TooBend || condition == EBuildCondition.TooBendToLift ||
+                condition == EBuildCondition.TooClose || condition == EBuildCondition.TooBendInBeltJunction ||
+                condition == EBuildCondition.JointCannotLift)
+            {
+                int n = state.Nodes != null ? state.Nodes.Length : 0;
+                bool endFree = n > 0 && !state.Nodes[n - 1].FixedHeight;
+                bool trailing = index > span.ObstacleLast;
+                if (trailing)
+                {
+                    if (span.TaperOut > 0)
+                    {
+                        int maxOut = endFree ? MaxLateralTaper : Math.Min(MaxLateralTaper, n - 2 - span.ObstacleLast);
+                        int nextOut = span.TaperOut + 1;
+                        if (nextOut <= maxOut)
+                        {
+                            state.LateralTaperOut[first] = nextOut;
+                            return;
+                        }
+                    }
+                }
+                else
+                {
+                    int maxIn = Math.Min(MaxLateralTaper, Math.Max(1, span.ObstacleFirst - 1));
+                    int nextIn = span.Taper + 1;
+                    if (nextIn <= maxIn)
+                    {
+                        state.LateralTaper[first] = nextIn;
+                        return;
+                    }
+                }
+                // The bend cannot be made gentler on this side: switch to vertical or fall back.
+                if (state.ForcedMode[first] == 0)
+                {
+                    state.ForcedMode[first] = 1;
+                    state.LateralTaper[first] = 0;
+                    state.LateralTaperOut[first] = 0;
+                    state.LateralCells[first] = 0;
+                    state.LateralSide[first] = 0;
+                    return;
+                }
+                FallbackToRamp(tool, state, "左右避障弯道被拒绝：" + condition);
+                return;
+            }
+            FallbackToRamp(tool, state, "左右避障被拒绝：" + condition);
+        }
+
+        private static void FallbackToRamp(BuildTool_Path tool, SearchState state, string reason)
+        {
+            RoutePhase from = state.Phase;
+            state.Combined = null;
+            state.Phase = RoutePhase.Ramp;
+            ResetRampWalk(tool, state);
+            state.Status = "上下/左右避障不可用（" + reason + "），改用斜坡…";
+            state.StatusUntil = Time.realtimeSinceStartup + 8f;
+            Plugin.Diagnostic("Combined -> Ramp: " + reason);
+        }
+
+        private static bool RejectRamp(BuildTool_Path tool, SearchState state, int index,
+            EBuildCondition condition, bool geometryFailure)
+        {
             int failedDirection = state.Direction;
             if (condition == EBuildCondition.OutOfVerticalConstructionHeight ||
                 condition == EBuildCondition.NeedGround || condition == EBuildCondition.MayBeBuried ||
@@ -427,14 +744,11 @@ namespace BeltOverpass
                     state.BlockedDirections |= failedDirection > 0 ? 1 : 2;
             }
             state.RepeatCandidate = false;
-            state.LastFailure = failure ?? "CheckBuildConditions=false";
-            state.FailureNode = index;
-            state.FailureCondition = condition;
-            Plugin.Diagnostic($"Reject #{state.CandidateIndex}: {condition} at {index}, dir={state.Direction}, target={state.TargetSteps}, slope={state.Slope:0.###}");
+            Plugin.Diagnostic($"Reject ramp #{state.CandidateIndex}: {condition} at {index}, dir={state.Direction}, target={state.TargetSteps}, slope={state.Slope:0.###}");
 
             if (!geometryFailure)
             {
-                Exhaust(state, "原路径还有与高度无关的限制：" + condition, tryRampFallback: false);
+                Exhaust(state, "原路径还有与高度无关的限制：" + condition);
                 return false;
             }
 
@@ -442,7 +756,7 @@ namespace BeltOverpass
             {
                 // This is a path-length/endpoint state, not a rejected height profile.
                 // Keep the one-press session alive; a changed path restarts planning.
-                Exhaust(state, "继续把传送带拖过接口；路径延长后会自动重试", tryRampFallback: false);
+                Exhaust(state, "继续把传送带拖过接口；路径延长后会自动重试");
                 return false;
             }
 
@@ -476,37 +790,14 @@ namespace BeltOverpass
             }
             else if (condition == EBuildCondition.TooSteep)
             {
-                if (state.VerticalMode)
-                {
-                    // The native check refused the vertical step here. Keep this search
-                    // on ramps and restart the candidate walk with a fresh budget.
-                    state.VerticalRejected = true;
-                    state.VerticalMode = false;
-                    state.RepeatCandidate = false;
-                    state.CandidateIndex = 0;
-                    state.Direction = 0;
-                    state.PlanningDirection = 0;
-                    state.TargetSteps = 1;
-                    state.BlockedDirections = 0;
-                    state.Status = "垂直上下被原版拒绝，本次拖拽改用斜坡…";
-                    state.StatusUntil = Time.realtimeSinceStartup + 6f;
-                }
-                else
-                {
-                    float oldSlope = state.Slope;
-                    state.Slope = Math.Max(0.24f, state.Slope * 0.72f);
-                    state.RepeatCandidate = state.Slope < oldSlope - 0.001f;
-                }
+                float oldSlope = state.Slope;
+                state.Slope = Math.Max(0.24f, state.Slope * 0.72f);
+                state.RepeatCandidate = state.Slope < oldSlope - 0.001f;
             }
             else if (condition == EBuildCondition.OutOfVerticalConstructionHeight ||
                      condition == EBuildCondition.NeedGround || condition == EBuildCondition.MayBeBuried)
             {
                 state.RepeatCandidate = false;
-            }
-            else if (!geometryFailure)
-            {
-                Exhaust(state, "高度方案仍受原版规则限制：" + condition);
-                return false;
             }
 
             // Let the next DeterminePreviews prepare exactly one replacement profile.
@@ -565,6 +856,7 @@ namespace BeltOverpass
             state.Nodes = GamePathAdapter.CaptureNodes(tool);
             state.BaselineCollision = new bool[state.Nodes.Length];
             for (int i = 0; i < state.Nodes.Length; i++) state.BaselineCollision[i] = state.Nodes[i].Collision;
+            ResetRoute(state);
             state.PlanningDirection = 0;
             state.CandidateIndex = 0;
             state.BlockedDirections = 0;
@@ -574,16 +866,17 @@ namespace BeltOverpass
             state.FixedNodes = null;
             state.Plan = null;
             state.VerifiedPositions = null;
-            state.VerifiedLevels = null;
             state.RequiredRaise = new int[state.Nodes.Length];
             state.RequiredLower = new int[state.Nodes.Length];
             state.Mode = SearchMode.Searching;
             state.Slope = Math.Min(Plugin.MaxSlope.Value, NativeSlopeLimit(tool));
-            state.VerticalMode = !state.ForceRamp && !state.VerticalRejected &&
-                                 GamePathAdapter.VerticalConstructionUnlocked(tool);
-            state.Status = state.VerticalMode ? "正在比较垂直上升与下降方案…" : "正在比较上升与下降斜坡方案…";
+            bool tech = GamePathAdapter.VerticalConstructionUnlocked(tool);
+            state.Phase = !state.ForceRamp && tech ? RoutePhase.Combined : RoutePhase.Ramp;
+            state.Status = state.Phase == RoutePhase.Combined
+                ? "正在规划每段障碍的上下/左右避障（取更短方案）…"
+                : "正在比较上升与下降斜坡方案…";
             state.StatusUntil = Time.realtimeSinceStartup + 8f;
-            Plugin.Diagnostic($"Start search {state.Fingerprint}; nodes={state.Nodes.Length}; manual={manual}; vertical={state.VerticalMode}");
+            Plugin.Diagnostic($"Start search {state.Fingerprint}; nodes={state.Nodes.Length}; manual={manual}; phase={state.Phase}");
         }
 
         private static float NativeSlopeLimit(BuildTool_Path tool)
@@ -598,6 +891,118 @@ namespace BeltOverpass
         }
 
         private static void PrepareNextPlan(BuildTool_Path tool, SearchState state)
+        {
+            if (state.Phase == RoutePhase.Combined) PrepareCombined(tool, state);
+            else PrepareRamp(tool, state);
+        }
+
+        private static void PrepareCombined(BuildTool_Path tool, SearchState state)
+        {
+            if (state.CombinedCandidates >= CombinedCandidateLimit)
+            {
+                FallbackToRamp(tool, state, "避障候选已用尽");
+                return;
+            }
+            if (state.Nodes == null || state.Nodes.Length != tool.buildPreviews.Count)
+                state.Nodes = GamePathAdapter.CaptureNodes(tool);
+            int n = state.Nodes.Length;
+            EnsureCombinedState(state, n);
+
+            var options = new CombinedOptions
+            {
+                Vertical = new SquareOptions
+                {
+                    HeightStep = 2f / 3f,
+                    MaxRaiseSteps = Mathf.RoundToInt(Plugin.MaxRaiseHeight.Value * 2f),
+                    AbsoluteMaxRadius = GamePathAdapter.HeightLimitRadius(tool),
+                    MaxColumnShift = Plugin.MaxColumnShift.Value,
+                    MinRadius = state.RouteMinRadius,
+                    AscentShift = state.AscentShift,
+                    DescentShift = state.DescentShift
+                },
+                Lateral = new LateralOptions
+                {
+                    CellSize = AverageSpacing(state.Nodes),
+                    Cells = 1,
+                    Side = 1,
+                    Taper = 2,
+                    MaxCells = Plugin.MaxLateralCells.Value,
+                    MaxTaper = MaxLateralTaper
+                },
+                ForcedMode = state.ForcedMode,
+                LateralCells = state.LateralCells,
+                LateralSide = state.LateralSide,
+                LateralTaper = state.LateralTaper,
+                LateralTaperOut = state.LateralTaperOut
+            };
+
+            CombinedPlan plan;
+            try { plan = CombinedPlanner.Plan(state.Nodes, options); }
+            catch (Exception ex)
+            {
+                FallbackToRamp(tool, state, "避障规划失败：" + ex.Message);
+                return;
+            }
+            if (!plan.Found)
+            {
+                FallbackToRamp(tool, state, plan.FailureReason);
+                return;
+            }
+            int signature = PlanSignature(plan);
+            if (signature == state.LastRejectedSignature)
+            {
+                // The previous rejection did not change any learning parameter; trying the
+                // same profile again would only burn the candidate budget.
+                FallbackToRamp(tool, state, "避障方案没有进展");
+                return;
+            }
+
+            state.Combined = plan;
+            state.CombinedCandidates++;
+            state.Status = $"试算避障 {state.CombinedCandidates}/{CombinedCandidateLimit}：{plan.VerticalCount} 段上下 + {plan.LateralCount} 段左右";
+            state.StatusUntil = Time.realtimeSinceStartup + 8f;
+        }
+
+        private static void EnsureCombinedState(SearchState state, int n)
+        {
+            if (state.RouteMinRadius != null && state.RouteMinRadius.Length == n) return;
+            state.RouteMinRadius = new float[n];
+            state.AscentShift = new int[n];
+            state.DescentShift = new int[n];
+            state.TopFailures = new int[n];
+            state.ForcedMode = new int[n];
+            state.LateralCells = new int[n];
+            state.LateralSide = new int[n];
+            state.LateralTaper = new int[n];
+            state.LateralTaperOut = new int[n];
+        }
+
+        private static float AverageSpacing(PathNode[] nodes)
+        {
+            if (nodes == null || nodes.Length < 2) return 1.25f;
+            float sum = 0f;
+            for (int i = 0; i < nodes.Length - 1; i++) sum += nodes[i].HorizontalDistanceToNext;
+            float average = sum / (nodes.Length - 1);
+            return average > 0.2f ? average : 1.25f;
+        }
+
+        private static void ResetRampWalk(BuildTool_Path tool, SearchState state)
+        {
+            int n = state.Nodes != null ? state.Nodes.Length : 0;
+            state.PlanningDirection = 0;
+            state.CandidateIndex = 0;
+            state.BlockedDirections = 0;
+            state.Direction = 0;
+            state.TargetSteps = 1;
+            state.RepeatCandidate = false;
+            state.FixedNodes = null;
+            state.FailureNode = -1;
+            state.RequiredRaise = new int[n];
+            state.RequiredLower = new int[n];
+            state.Slope = Math.Min(Plugin.MaxSlope.Value, NativeSlopeLimit(tool));
+        }
+
+        private static void PrepareRamp(BuildTool_Path tool, SearchState state)
         {
             int budget = Plugin.MaxCandidatesPerPath.Value;
             if (state.CandidateIndex >= budget)
@@ -703,7 +1108,7 @@ namespace BeltOverpass
             }
 
             state.Plan = plan;
-            state.Status = $"试算 {state.CandidateIndex}/{budget}（{(state.VerticalMode ? "垂直" : "斜坡")}）：{(state.Direction > 0 ? "上升" : "下降")} {state.TargetSteps * 0.5f:0.##} 格";
+            state.Status = $"试算斜坡 {state.CandidateIndex}/{budget}：{(state.Direction > 0 ? "上升" : "下降")} {state.TargetSteps * 0.5f:0.##} 格";
             state.StatusUntil = Time.realtimeSinceStartup + 8f;
         }
 
@@ -719,7 +1124,6 @@ namespace BeltOverpass
                 Direction = state.Direction,
                 TargetSteps = state.TargetSteps,
                 UsePerNodeClearance = true,
-                VerticalJumps = state.VerticalMode,
                 AdditionalFixedNodes = state.FixedNodes,
                 RequiredRaiseSteps = state.RequiredRaise,
                 RequiredLowerSteps = state.RequiredLower
@@ -817,7 +1221,33 @@ namespace BeltOverpass
             return added;
         }
 
-        private static string DescribeSuccess(HeightPlan plan, bool vertical)
+        private static int PlanSignature(CombinedPlan plan)
+        {
+            unchecked
+            {
+                int hash = 17;
+                hash = hash * 31 + plan.Radii.Length;
+                for (int i = 0; i < plan.Radii.Length; i++)
+                {
+                    hash = hash * 31 + Mathf.RoundToInt(plan.Radii[i] * 1000f);
+                    hash = hash * 31 + (plan.Anchors != null && i < plan.Anchors.Length ? plan.Anchors[i] : -1);
+                    float offset = plan.LateralOffsets != null && i < plan.LateralOffsets.Length ? plan.LateralOffsets[i] : 0f;
+                    hash = hash * 31 + Mathf.RoundToInt(offset * 1000f);
+                }
+                return hash;
+            }
+        }
+
+        private static string DescribeCombined(CombinedPlan plan)
+        {
+            if (plan.VerticalCount > 0 && plan.LateralCount > 0)
+                return $"立交路径已验证：{plan.VerticalCount} 段垂直上下 + {plan.LateralCount} 段左右避障";
+            if (plan.LateralCount > 0)
+                return $"立交路径已验证：{plan.LateralCount} 段左右避障";
+            return $"立交路径已验证：{plan.VerticalCount} 段垂直上下";
+        }
+
+        private static string DescribeRamp(HeightPlan plan)
         {
             int up = 0, down = 0;
             foreach (int level in plan.Levels)
@@ -826,38 +1256,14 @@ namespace BeltOverpass
                 down = Math.Max(down, -level);
             }
             string height = up > 0 ? $"最高 +{up * 0.5f:0.##} 格" : $"最低 -{down * 0.5f:0.##} 格";
-            string mode = vertical ? "垂直上下" : "斜坡";
-            return $"立交路径已验证（{mode}）：{height}，{plan.ChangedNodes} 个高度调整点";
+            return $"立交路径已验证（斜坡）：{height}，{plan.ChangedNodes} 个高度调整点";
         }
 
-        private static void Exhaust(SearchState state, string reason, bool tryRampFallback = true)
+        private static void Exhaust(SearchState state, string reason)
         {
-            if (tryRampFallback && state.VerticalMode && !state.ForceRamp && !state.VerticalRejected)
-            {
-                // A default vertical press must never lose a route that ramps could
-                // still build, so restart the candidate walk on ramps for this drag.
-                state.VerticalRejected = true;
-                state.VerticalMode = false;
-                state.Plan = null;
-                state.FixedNodes = null;
-                state.RequiredRaise = null;
-                state.RequiredLower = null;
-                state.FailureNode = -1;
-                state.CandidateIndex = 0;
-                state.Direction = 0;
-                state.PlanningDirection = 0;
-                state.TargetSteps = 1;
-                state.BlockedDirections = 0;
-                state.RepeatCandidate = false;
-                state.Mode = SearchMode.Searching;
-                state.Status = "垂直上下无可行解，本次拖拽自动改用斜坡…";
-                state.StatusUntil = Time.realtimeSinceStartup + 6f;
-                Plugin.Diagnostic("Vertical search exhausted, falling back to ramps: " + reason);
-                return;
-            }
-
             state.Mode = SearchMode.Exhausted;
             state.Plan = null;
+            state.Combined = null;
             state.Status = reason;
             state.StatusUntil = Time.realtimeSinceStartup + 8f;
             Plugin.Diagnostic("Exhausted: " + reason + "; last=" + state.LastFailure);
@@ -893,5 +1299,6 @@ namespace BeltOverpass
             _background.SetPixel(0, 0, new Color(0.035f, 0.055f, 0.07f, 0.88f));
             _background.Apply();
         }
+
     }
 }

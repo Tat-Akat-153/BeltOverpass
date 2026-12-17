@@ -22,10 +22,22 @@ internal static class Program
         DifferentObstaclesKeepDifferentClearance();
         FreeCursorEndMayRemainElevated();
         OnePressSessionFollowsPathUntilCommittedOrRestored();
-        VerticalJumpsClearObstaclesWithoutRampSpace();
-        VerticalJumpsStillKeepJunctionEdgesFlat();
-        VerticalStepsRiseAboveTheLowerNode();
-        VerticalAnchorsAlwaysPointToALowerFlattenedNode();
+        SquareRouteIsFlatAndHugsTheObstacle();
+        SquareRouteStaysLevelOnSlopedTerrain();
+        BlockedColumnMovesOutward();
+        SquareRouteNeedsTwoRaisedNodes();
+        SquareRouteFailsNextToFixedPort();
+        ObstaclesMergeWhenTheGapIsTooSmall();
+        LateralOffsetsRampInAndOut();
+        LateralFailsWithoutApproach();
+        CombinedPicksShorterPerObstacle();
+        CombinedTieKeepsVertical();
+        CombinedRespectsForcedMode();
+        CombinedLateralCellsCostCanFlipChoice();
+        VerticalStairsCarveApproach();
+        VerticalFreeEndExtendsPlateau();
+        LateralFreeEndKeepsFullOffset();
+        CombinedConflictShrinksPreviousLateral();
         ZeroLengthPathIsRejected();
 
         Console.WriteLine($"PASS: {_passed} tests");
@@ -42,7 +54,6 @@ internal static class Program
         Assert(plan.Levels[10] >= 1, "collision was not raised");
         for (int i = 1; i < nodes.Length; i++)
             Assert(Math.Abs(plan.Levels[i] - plan.Levels[i - 1]) <= 1, "ramp exceeds one half-step per grid");
-        Assert(plan.VerticalAnchors == null, "ramp plan carries vertical anchors");
     }
 
     private static void LoweringIsChosenWhenConfiguredAndAvailable()
@@ -232,84 +243,268 @@ internal static class Program
         Assert(!plan.Found, "empty path accepted");
     }
 
-    private static void VerticalJumpsClearObstaclesWithoutRampSpace()
+    private static void SquareRouteIsFlatAndHugsTheObstacle()
     {
-        // Too tight for any slope: adjacent nodes are 0.3 m apart, so a ramp cannot
-        // change height at all between them.
-        var nodes = Straight(7, 0.3f, 202f);
-        nodes[3].Collision = true;
-        var ramp = HeightPlanner.Plan(nodes, Up());
-        Assert(!ramp.Found, "tight obstacle unexpectedly fit a ramp");
-
-        var options = Up();
-        options.VerticalJumps = true;
-        var plan = HeightPlanner.Plan(nodes, options);
+        var nodes = Straight(15, 1.25f, 202f);
+        nodes[6].Collision = nodes[7].Collision = nodes[8].Collision = true;
+        var plan = SquarePlanner.Plan(nodes, new SquareOptions());
         Assert(plan.Found, plan.FailureReason);
-        Assert(plan.Levels[3] >= 1, "vertical profile did not clear the obstacle");
-        Assert(plan.Levels[0] == 0 && plan.Levels[6] == 0, "vertical profile moved an endpoint");
+        Assert(plan.Spans.Count == 1, "expected one raised span");
+        var span = plan.Spans[0];
+        Assert(span.AscentFoot == 5 && span.DescentFoot == 9, "columns do not hug the obstacle");
+        Assert(plan.Anchors[6] == 5 && plan.Anchors[8] == 9, "column tops are not above their feet");
+        for (int i = 6; i <= 8; i++)
+            Assert(Math.Abs(plan.Radii[i] - span.TopRadius) < 0.0001f, "raised run is not flat");
+        Assert(Math.Abs(plan.Radii[5] - 202f) < 0.0001f && Math.Abs(plan.Radii[9] - 202f) < 0.0001f,
+            "a column foot moved");
+        Assert(Math.Abs(plan.Climb - (span.TopRadius - 202f)) < 0.0001f, "unexpected climb");
+        for (int i = 0; i < nodes.Length; i++)
+            if (i < 6 || i > 8)
+                Assert(plan.Anchors[i] < 0, "an unrelated node was moved");
     }
 
-    private static void VerticalJumpsStillKeepJunctionEdgesFlat()
+    private static void SquareRouteStaysLevelOnSlopedTerrain()
     {
-        var nodes = Straight(9, 1.25f, 202f);
-        nodes[4].Junction = true;
-        nodes[5].Collision = true;
-        var options = Up();
-        options.VerticalJumps = true;
-        var plan = HeightPlanner.Plan(nodes, options);
+        // The original path drops about one half-step per node. Raising a node by one
+        // step relative to its own baseline used to land it on its neighbour's height.
+        var nodes = Straight(16, 1.26f, 202f);
+        for (int i = 0; i < nodes.Length; i++) nodes[i].Radius = 202f - i * 0.665f;
+        nodes[8].Collision = nodes[9].Collision = nodes[10].Collision = nodes[11].Collision = true;
+        var plan = SquarePlanner.Plan(nodes, new SquareOptions());
         Assert(plan.Found, plan.FailureReason);
-        Assert(plan.Levels[4] == plan.Levels[3] && plan.Levels[4] == plan.Levels[5],
-            "vertical jump crossed a junction edge");
+        var span = plan.Spans[0];
+        for (int i = span.AscentFoot + 1; i <= span.DescentFoot - 1; i++)
+            Assert(Math.Abs(plan.Radii[i] - span.TopRadius) < 0.0001f, "raised run follows the terrain");
+        Assert(span.TopRadius - plan.Radii[span.AscentFoot] >= 2f / 3f - 0.001f, "ascent column is too short");
+        Assert(span.TopRadius - plan.Radii[span.DescentFoot] >= 2f / 3f - 0.001f, "descent column is too short");
     }
 
-    private static void VerticalStepsRiseAboveTheLowerNode()
+    private static void BlockedColumnMovesOutward()
     {
-        var nodes = Straight(11, 1.25f, 202f);
-        nodes[4].Collision = nodes[5].Collision = true;
-        var options = Up();
-        options.VerticalJumps = true;
-        var plan = HeightPlanner.Plan(nodes, options);
+        var nodes = Straight(15, 1.25f, 202f);
+        nodes[6].Collision = nodes[7].Collision = nodes[8].Collision = true;
+        var options = new SquareOptions { AscentShift = new int[15], DescentShift = new int[15] };
+        options.AscentShift[6] = 1;
+        options.DescentShift[6] = 2;
+        var plan = SquarePlanner.Plan(nodes, options);
         Assert(plan.Found, plan.FailureReason);
-        Assert(plan.VerticalAnchors != null, "vertical plan carries no anchors");
+        var span = plan.Spans[0];
+        Assert(span.AscentFoot == 4, "ascent column did not move one node outward");
+        Assert(span.DescentFoot == 11, "descent column did not move two nodes outward");
+        Assert(plan.Anchors[5] == 4 && plan.Anchors[10] == 11, "column tops do not follow their feet");
+    }
 
-        int first = -1, last = -1;
-        for (int i = 0; i < plan.Levels.Length; i++)
+    private static void SquareRouteNeedsTwoRaisedNodes()
+    {
+        var nodes = Straight(15, 1.25f, 202f);
+        nodes[7].Collision = true;
+        var plan = SquarePlanner.Plan(nodes, new SquareOptions());
+        Assert(plan.Found, plan.FailureReason);
+        var span = plan.Spans[0];
+        Assert(span.AscentFoot == 6, "ascent column does not hug the obstacle");
+        Assert(span.DescentFoot - span.AscentFoot >= 3, "span is too narrow for two column tops");
+    }
+
+    private static void SquareRouteFailsNextToFixedPort()
+    {
+        var nodes = Straight(15, 1.25f, 202f);
+        nodes[1].Collision = true;
+        var plan = SquarePlanner.Plan(nodes, new SquareOptions());
+        Assert(!plan.Found, "a column was placed on the fixed start node");
+    }
+
+    private static void ObstaclesMergeWhenTheGapIsTooSmall()
+    {
+        var nodes = Straight(21, 1.25f, 202f);
+        nodes[5].Collision = nodes[8].Collision = true;
+        Assert(SquarePlanner.Obstacles(nodes, null).Count == 1, "close obstacles were not merged");
+
+        var apart = Straight(21, 1.25f, 202f);
+        apart[5].Collision = apart[12].Collision = true;
+        Assert(SquarePlanner.Obstacles(apart, null).Count == 2, "separate obstacles were merged");
+        var plan = SquarePlanner.Plan(apart, new SquareOptions());
+        Assert(plan.Found, plan.FailureReason);
+        Assert(plan.Spans.Count == 2 && plan.Spans[0].DescentFoot < plan.Spans[1].AscentFoot, "spans overlap");
+    }
+
+    private static void LateralOffsetsRampInAndOut()
+    {
+        var nodes = Straight(15, 1.25f, 202f);
+        nodes[6].Collision = nodes[7].Collision = nodes[8].Collision = true;
+        var options = new LateralOptions { CellSize = 1.25f, Cells = 2, Side = 1, Taper = 3 };
+        var plan = LateralPlanner.Plan(nodes, SquarePlanner.Obstacles(nodes, null), options);
+        Assert(plan.Found, plan.FailureReason);
+        Assert(Math.Abs(plan.Distance - 2.5f) < 0.0001f, "unexpected offset distance");
+        Assert(Math.Abs(plan.Offsets[3] - 2.5f / 3f) < 0.0001f, "ramp-in does not start one step in");
+        Assert(Math.Abs(plan.Offsets[5] - 2.5f) < 0.0001f, "ramp-in does not reach the obstacle at full offset");
+        for (int i = 6; i <= 8; i++)
+            Assert(Math.Abs(plan.Offsets[i] - 2.5f) < 0.0001f, "obstacle nodes are not fully displaced");
+        Assert(Math.Abs(plan.Offsets[11] - 2.5f / 3f) < 0.0001f, "ramp-out does not end one step out");
+        Assert(Math.Abs(plan.Offsets[2]) < 0.0001f && Math.Abs(plan.Offsets[12]) < 0.0001f,
+            "nodes outside the ramp moved");
+        for (int i = 0; i < nodes.Length; i++)
+            Assert(Math.Abs(plan.Radii[i] - nodes[i].Radius) < 0.0001f, "sideways bypass changed a height");
+    }
+
+    private static void LateralFailsWithoutApproach()
+    {
+        var nodes = Straight(15, 1.25f, 202f);
+        nodes[1].Collision = true;
+        var plan = LateralPlanner.Plan(nodes, SquarePlanner.Obstacles(nodes, null), new LateralOptions());
+        Assert(!plan.Found, "sideways bypass moved the fixed start node");
+    }
+
+    private static void CombinedPicksShorterPerObstacle()
+    {
+        var nodes = Straight(31, 1.25f, 202f);
+        nodes[6].Collision = nodes[7].Collision = true;
+        nodes[20].Collision = nodes[21].Collision = true;
+        var options = new CombinedOptions();
+        options.Vertical.MinRadius = new float[nodes.Length];
+        // The second machine is taller: a 1.5 m climb loses to a 1.25 m sideways step.
+        options.Vertical.MinRadius[20] = 203.5f;
+        var plan = CombinedPlanner.Plan(nodes, options);
+        Assert(plan.Found, plan.FailureReason);
+        Assert(plan.VerticalCount == 1 && plan.LateralCount == 1, "obstacles were not split between modes");
+        Assert(plan.Spans[0].Mode == BypassMode.Vertical && plan.Spans[0].ObstacleFirst == 6,
+            "the low obstacle was not climbed over");
+        Assert(plan.Spans[1].Mode == BypassMode.Lateral && plan.Spans[1].ObstacleFirst == 20,
+            "the tall obstacle was not bypassed sideways");
+        Assert(Math.Abs(plan.Radii[6] - (202f + 2f / 3f)) < 0.001f && Math.Abs(plan.Radii[7] - plan.Radii[6]) < 0.001f,
+            "climbed run is not flat");
+        Assert(plan.Anchors[6] == 5 && plan.Anchors[7] == 8, "column tops do not sit above their feet");
+        Assert(Math.Abs(plan.LateralOffsets[20] - 1.25f) < 0.001f && Math.Abs(plan.LateralOffsets[21] - 1.25f) < 0.001f,
+            "sideways run was not displaced by one cell");
+        Assert(Math.Abs(plan.LateralOffsets[0]) < 0.001f && Math.Abs(plan.LateralOffsets[30]) < 0.001f,
+            "endpoints were moved sideways");
+        Assert(Math.Abs(plan.Radii[20] - 202f) < 0.001f, "sideways obstacle changed height");
+    }
+
+    private static void CombinedTieKeepsVertical()
+    {
+        var nodes = Straight(15, 1.25f, 202f);
+        nodes[6].Collision = nodes[7].Collision = true;
+        var options = new CombinedOptions();
+        // One vertical step (0.667 m) equals a one-cell sideways offset: the default stays vertical.
+        options.Lateral.CellSize = 2f / 3f;
+        var plan = CombinedPlanner.Plan(nodes, options);
+        Assert(plan.Found, plan.FailureReason);
+        Assert(plan.Spans[0].Mode == BypassMode.Vertical, "tie did not keep the vertical default");
+    }
+
+    private static void CombinedRespectsForcedMode()
+    {
+        var nodes = Straight(15, 1.25f, 202f);
+        nodes[6].Collision = nodes[7].Collision = true;
+        var options = new CombinedOptions();
+        options.ForcedMode = new int[nodes.Length];
+        options.ForcedMode[6] = 2;
+        var lateral = CombinedPlanner.Plan(nodes, options);
+        Assert(lateral.Found, lateral.FailureReason);
+        Assert(lateral.Spans[0].Mode == BypassMode.Lateral, "forced lateral was not used");
+
+        var options2 = new CombinedOptions();
+        options2.Vertical.MinRadius = new float[nodes.Length];
+        options2.Vertical.MinRadius[6] = 204f;
+        options2.ForcedMode = new int[nodes.Length];
+        options2.ForcedMode[6] = 1;
+        var vertical = CombinedPlanner.Plan(nodes, options2);
+        Assert(vertical.Found, vertical.FailureReason);
+        Assert(vertical.Spans[0].Mode == BypassMode.Vertical, "forced vertical was not used");
+    }
+
+    private static void CombinedLateralCellsCostCanFlipChoice()
+    {
+        var nodes = Straight(15, 1.25f, 202f);
+        nodes[6].Collision = nodes[7].Collision = true;
+        var options = new CombinedOptions();
+        options.Vertical.MinRadius = new float[nodes.Length];
+        options.Vertical.MinRadius[6] = 203.5f;
+        var oneCell = CombinedPlanner.Plan(nodes, options);
+        Assert(oneCell.Found && oneCell.Spans[0].Mode == BypassMode.Lateral, "one-cell offset should beat a 1.5 m climb");
+
+        options.LateralCells = new int[nodes.Length];
+        options.LateralCells[6] = 3;
+        var threeCells = CombinedPlanner.Plan(nodes, options);
+        Assert(threeCells.Found, threeCells.FailureReason);
+        Assert(threeCells.Spans[0].Mode == BypassMode.Vertical, "a 3.75 m sideways offset should lose to a 1.5 m climb");
+    }
+
+    private static void VerticalStairsCarveApproach()
+    {
+        var nodes = Straight(20, 1.25f, 202f);
+        nodes[10].Collision = nodes[11].Collision = true;
+        var options = new SquareOptions
         {
-            if (plan.Levels[i] == 0) continue;
-            if (first < 0) first = i;
-            last = i;
-        }
-        Assert(first == 4 && last == 5, "raised plateau does not match the colliding nodes");
-        Assert(plan.VerticalAnchors[first] == first - 1, "ascent does not rise above the node before the obstacle");
-        Assert(plan.VerticalAnchors[last] == last + 1, "descent does not drop onto the node after the obstacle");
-        for (int i = 0; i < plan.Levels.Length; i++)
-            if (i != first && i != last)
-                Assert(plan.VerticalAnchors[i] < 0, "an unrelated node was moved");
+            AscentShift = new int[nodes.Length],
+            DescentShift = new int[nodes.Length],
+            MinRadius = new float[nodes.Length]
+        };
+        options.AscentShift[10] = 3;
+        options.MinRadius[10] = 203f;
+        var plan = SquarePlanner.Plan(nodes, options);
+        Assert(plan.Found, plan.FailureReason);
+        var span = plan.Spans[0];
+        Assert(span.AscentFoot == 6, "ascent foot did not move outward");
+        Assert(Math.Abs(plan.Radii[7] - (202f + 2f / 3f)) < 0.001f, "first stair is not one level high");
+        Assert(Math.Abs(plan.Radii[8] - plan.Radii[7]) < 0.001f, "stair tread is not level");
+        Assert(plan.Anchors[7] == 6, "stair step does not rise above the foot");
+        Assert(plan.Anchors[8] == -1, "stair tread was moved horizontally");
+        Assert(plan.Anchors[9] == 8, "top step does not rise above the tread");
+        Assert(plan.Anchors[10] == -1 && Math.Abs(plan.Radii[10] - span.TopRadius) < 0.001f,
+            "obstacle node is not on its own position at the top");
     }
 
-    private static void VerticalAnchorsAlwaysPointToALowerFlattenedNode()
+    private static void VerticalFreeEndExtendsPlateau()
     {
-        var nodes = Straight(13, 1.25f, 202f);
-        nodes[4].Collision = nodes[5].Collision = true;
-        var options = Up();
-        options.VerticalJumps = true;
-        options.RequiredRaiseSteps = new int[nodes.Length];
-        // A taller machine behind the first one turns the plateau into a staircase.
-        options.RequiredRaiseSteps[5] = 4;
-        var plan = HeightPlanner.Plan(nodes, options);
+        var nodes = Straight(12, 1.25f, 202f);
+        for (int i = 1; i < nodes.Length; i++) nodes[i].FixedHeight = false;
+        nodes[10].Collision = true;
+        var plan = SquarePlanner.Plan(nodes, new SquareOptions());
         Assert(plan.Found, plan.FailureReason);
-        var anchors = plan.VerticalAnchors;
-        Assert(anchors != null && anchors.Length == nodes.Length, "vertical plan carries no anchors");
+        var span = plan.Spans[0];
+        Assert(span.FreeEnd && span.DescentFoot == nodes.Length, "free end was not detected");
+        Assert(plan.Anchors[10] == 9, "ascent column is not above the foot");
+        Assert(plan.Anchors[11] == -1, "free cursor end was moved horizontally");
+        Assert(Math.Abs(plan.Radii[11] - plan.Radii[10]) < 0.001f, "free cursor end is not level with the plateau");
+        Assert(plan.Radii[11] > nodes[11].Radius + 0.5f, "free cursor end did not stay elevated");
+    }
 
-        for (int i = 1; i < plan.Levels.Length; i++)
-        {
-            if (plan.Levels[i] == plan.Levels[i - 1]) continue;
-            int high = plan.Levels[i] > plan.Levels[i - 1] ? i : i - 1;
-            int anchor = anchors[high];
-            Assert(anchor >= 0, $"height step at {i} leaves the higher node unmoved");
-            Assert(plan.Levels[anchor] < plan.Levels[high], "a node was moved above a node that is not lower");
-            Assert(anchors[anchor] < 0, "anchor chain was not flattened");
-        }
+    private static void LateralFreeEndKeepsFullOffset()
+    {
+        var nodes = Straight(12, 1.25f, 202f);
+        for (int i = 1; i < nodes.Length; i++) nodes[i].FixedHeight = false;
+        nodes[8].Collision = nodes[9].Collision = true;
+        var options = new CombinedOptions();
+        options.ForcedMode = new int[nodes.Length];
+        options.ForcedMode[8] = 2;
+        var plan = CombinedPlanner.Plan(nodes, options);
+        Assert(plan.Found, plan.FailureReason);
+        Assert(plan.Spans[0].Mode == BypassMode.Lateral, "free-end obstacle did not choose a sideways bypass");
+        Assert(Math.Abs(plan.LateralOffsets[11] - 1.25f) < 0.001f, "free cursor end did not keep the full offset");
+        Assert(Math.Abs(plan.LateralOffsets[6] - 0.625f) < 0.001f, "ramp-in is not half a cell at its first node");
+        Assert(Math.Abs(plan.LateralOffsets[5]) < 0.001f, "node before the ramp moved");
+    }
+
+    private static void CombinedConflictShrinksPreviousLateral()
+    {
+        var nodes = Straight(40, 1.25f, 202f);
+        for (int i = 8; i <= 12; i++) nodes[i].Collision = true;
+        nodes[17].Collision = nodes[18].Collision = true;
+        var options = new CombinedOptions();
+        options.Vertical.MinRadius = new float[nodes.Length];
+        options.Vertical.MinRadius[8] = 205f;
+        options.LateralTaper = new int[nodes.Length];
+        options.LateralTaper[8] = 4;
+        options.ForcedMode = new int[nodes.Length];
+        options.ForcedMode[17] = 1;
+        var plan = CombinedPlanner.Plan(nodes, options);
+        Assert(plan.Found, plan.FailureReason);
+        Assert(plan.Spans.Count == 2, "expected two spans");
+        Assert(plan.Spans[0].Mode == BypassMode.Lateral && plan.Spans[0].TaperOut == 3,
+            "previous sideways ramp was not shortened to free room");
+        Assert(plan.Spans[1].Mode == BypassMode.Vertical && plan.Spans[1].RangeFirst == 16,
+            "second obstacle lost its vertical span");
     }
 
     private static PathNode[] Straight(int count, float spacing, float radius)

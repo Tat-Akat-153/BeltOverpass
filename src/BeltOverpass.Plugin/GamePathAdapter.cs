@@ -168,14 +168,12 @@ namespace BeltOverpass
         }
 
         /// <summary>
-        /// Vertical mode: apply the planned radii and move the higher node of every
-        /// height step above the lower one, so the belt climbs straight up or down
-        /// like the vanilla vertical construction instead of leaning over one segment.
-        /// The run leans by a hair, forward while ascending and backward while
-        /// descending, exactly like the native vertical run, so the native bend and
-        /// slope checks still read every corner as a straight path.
+        /// Combined bypass: raised runs and their columns move vertically like the native
+        /// vertical construction (the column top sits above its foot and leans by a hair,
+        /// forward while ascending and backward while descending), sideways spans slide
+        /// along the local tangent plane, and untouched nodes keep their original radius.
         /// </summary>
-        public static void ApplyVerticalProfile(BuildTool_Path tool, float[] radii, int[] levels, int[] anchors)
+        public static void ApplyCombinedProfile(BuildTool_Path tool, float[] radii, int[] anchors, float[] lateralOffsets)
         {
             var previews = tool.buildPreviews;
             int n = Math.Min(previews.Count, radii.Length);
@@ -187,28 +185,42 @@ namespace BeltOverpass
 
             for (int i = 0; i < n; i++)
             {
+                float radius = radii[i];
                 int anchor = anchors != null && i < anchors.Length ? anchors[i] : -1;
-                if (anchor < 0 || anchor >= n || baseline[anchor].sqrMagnitude < 1e-8f)
+                if (anchor >= 0 && anchor < n && baseline[anchor].sqrMagnitude > 1e-8f)
                 {
-                    var own = baseline[i].sqrMagnitude > 1e-8f ? baseline[i].normalized : Vector3.up;
-                    ApplyNode(previews[i], own * radii[i]);
+                    Vector3 up = baseline[anchor].normalized;
+                    Vector3 travel = baseline[Math.Min(n - 1, i + 1)] - baseline[Math.Max(0, i - 1)];
+                    travel -= Vector3.Dot(travel, up) * up;
+                    // The column is anchored to the node before it when ascending and to the
+                    // node after it when descending.
+                    bool ascending = anchor < i;
+                    float levels = Math.Max(1f, Math.Abs(radius - radii[anchor]) / (2f / 3f));
+                    float lean = (ascending ? 1f : -1f) * 1e-5f * levels;
+                    Vector3 dir = travel.sqrMagnitude > 1e-10f
+                        ? (up + lean * travel.normalized).normalized
+                        : up;
+                    ApplyNode(previews[i], dir * radius);
                     continue;
                 }
 
-                Vector3 up = baseline[anchor].normalized;
-                Vector3 travel = baseline[Math.Min(n - 1, i + 1)] - baseline[Math.Max(0, i - 1)];
-                travel -= Vector3.Dot(travel, up) * up;
-                int steps = levels != null && i < levels.Length && anchor < levels.Length
-                    ? Math.Abs(levels[i] - levels[anchor])
-                    : 1;
-                // An ascending step leans forward and a descending one backward, so the
-                // native bend check reads every corner of the run as a straight path.
-                bool ascending = levels != null && i > 0 && i < levels.Length && levels[i] > levels[i - 1];
-                float lean = (ascending ? 1f : -1f) * 1e-5f * Math.Max(1, steps);
-                Vector3 dir = travel.sqrMagnitude > 1e-10f
-                    ? (up + lean * travel.normalized).normalized
-                    : up;
-                ApplyNode(previews[i], dir * radii[i]);
+                float offset = lateralOffsets != null && i < lateralOffsets.Length ? lateralOffsets[i] : 0f;
+                if (Math.Abs(offset) >= 1e-4f && baseline[i].sqrMagnitude > 1e-8f)
+                {
+                    Vector3 up = baseline[i].normalized;
+                    Vector3 forward = baseline[Math.Min(n - 1, i + 1)] - baseline[Math.Max(0, i - 1)];
+                    forward -= Vector3.Dot(forward, up) * up;
+                    Vector3 side = Vector3.Cross(up, forward);
+                    if (side.sqrMagnitude > 1e-10f)
+                    {
+                        Vector3 dir = (up + (offset / radius) * side.normalized).normalized;
+                        ApplyNode(previews[i], dir * radius);
+                        continue;
+                    }
+                }
+
+                var own = baseline[i].sqrMagnitude > 1e-8f ? baseline[i].normalized : Vector3.up;
+                ApplyNode(previews[i], own * radius);
             }
         }
 
@@ -224,8 +236,9 @@ namespace BeltOverpass
             bp.lpos = position;
             bp.lpos2 = position;
             if (bp.isConnNode) bp.lrot = Maths.SphericalRotation(position, 0f);
-            if (IsCollision(bp.condition) || bp.condition == EBuildCondition.Ok)
-                bp.condition = EBuildCondition.Ok;
+            // The native check skips any preview whose condition is not Ok, so a stale
+            // condition from a rejected candidate would hide a verified profile.
+            bp.condition = EBuildCondition.Ok;
         }
 
         /// <summary>
