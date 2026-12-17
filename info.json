@@ -4,14 +4,14 @@
   "internalName": "BeltOverpass",
   "guid": "TatAkat153.BeltOverpass",
   "namespace": "TatAkat153.BeltOverpass",
-  "version": "1.1.0",
-  "versionNumber": "1.1.0",
+  "version": "1.2.0",
+  "versionNumber": "1.2.0",
   "author": "Tat-Akat-153",
   "authors": [
     "Tat-Akat-153"
   ],
-  "description": "传送带穿过机器并提示碰撞时，只需按一次 LeftAlt+C：本次拖拽会持续自动寻找升高或降低的立交路径，继续延长或遇到更多障碍无需再按。默认先向上，无解时尝试向下，越过障碍并拖出引道后回到原高度。多个障碍按各自净空形成阶梯，不统一抬到最高；支持半格、弯道与端口限制。找不到合法路径时保留原版碰撞提示。",
-  "descriptionEn": "Press LeftAlt+C once on a blocked belt path: the current drag keeps searching automatically as you extend it or meet more obstacles. It tries raising first, then lowering if needed, and returns to the original height after clearance. Multiple obstacles receive independent clearances for a stepped profile instead of one flat maximum-height bridge. Supports half steps, curves and port constraints. If no valid route exists, the vanilla collision error is preserved.",
+  "description": "传送带穿过机器并提示碰撞时，只需按一次 LeftAlt+C：本次拖拽会持续自动寻找升高或降低的立交路径，继续延长或遇到更多障碍无需再按。已解锁垂直建造科技时默认垂直上下（高度变化处直接竖起或落下）；0.35 秒内连按两次改为斜坡，未解锁该科技时只能用斜坡，垂直无解时本次拖拽自动改用斜坡。默认先向上，无解时尝试向下，越过障碍并拖出引道后回到原高度。多个障碍按各自净空形成阶梯，不统一抬到最高；支持半格、弯道与端口限制。找不到合法路径时保留原版碰撞提示。",
+  "descriptionEn": "Press LeftAlt+C once on a blocked belt path: the current drag keeps searching automatically as you extend it or meet more obstacles. When the vertical construction tech is unlocked the belt steps straight up and down by default; a double press switches to ramps, without that tech only ramps are possible, and a drag that has no vertical solution falls back to ramps. It tries raising first, then lowering if needed, and returns to the original height after clearance. Multiple obstacles receive independent clearances for a stepped profile instead of one flat maximum-height bridge. Supports half steps, curves and port constraints. If no valid route exists, the vanilla collision error is preserved.",
   "summary": "为被机器挡住的传送带自动寻找可验证的局部升降立交。 / Automatic verified vertical bypasses for blocked belts.",
   "homepage": "https://github.com/Tat-Akat-153/BeltOverpass",
   "repository": "https://github.com/Tat-Akat-153/BeltOverpass",
@@ -77,6 +77,8 @@
   ],
   "features": [
     "One hotkey press follows the entire current drag until commit, restore or close",
+    "Vertical steps by default when the vertical construction tech is unlocked; double press forces ramps",
+    "Automatic ramp fallback when a drag has no vertical solution",
     "Stepped independent clearance for multiple obstacles",
     "Per-path native collision verification with full-path physics activation",
     "Per-node directional clearance learning",
@@ -91,12 +93,12 @@
     "No LDBTool requirement"
   ],
   "installation": "Extract BeltOverpass.dll into Dyson Sphere Program/BepInEx/plugins/BeltOverpass/. Launch the game once to generate the config. LDBTool is optional.",
-  "lastUpdated": "2026-12-16",
+  "lastUpdated": "2026-12-17",
   "testedGameVersion": "0.10.35.29659",
   "validation": {
     "compilation": "0 warnings, 0 errors",
-    "coreRegressionTests": 63,
+    "coreRegressionTests": 95,
     "inGameConstructionTested": false,
-    "note": "No game installation was available in the development sandbox. Native API compilation and geometry tests pass; in-game construction validation remains recommended."
+    "note": "Compiled against the installed game assemblies and the geometry tests pass; in-game construction validation remains recommended."
   }
 }

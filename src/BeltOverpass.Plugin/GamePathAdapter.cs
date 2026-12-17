@@ -163,12 +163,69 @@ namespace BeltOverpass
             {
                 var bp = previews[i];
                 var dir = bp.lpos.sqrMagnitude > 1e-8f ? bp.lpos.normalized : Vector3.up;
-                bp.lpos = dir * radii[i];
-                bp.lpos2 = bp.lpos;
-                if (bp.isConnNode) bp.lrot = Maths.SphericalRotation(bp.lpos, 0f);
-                if (IsCollision(bp.condition) || bp.condition == EBuildCondition.Ok)
-                    bp.condition = EBuildCondition.Ok;
+                ApplyNode(bp, dir * radii[i]);
             }
+        }
+
+        /// <summary>
+        /// Vertical mode: apply the planned radii and move the higher node of every
+        /// height step above the lower one, so the belt climbs straight up or down
+        /// like the vanilla vertical construction instead of leaning over one segment.
+        /// The run leans by a hair, forward while ascending and backward while
+        /// descending, exactly like the native vertical run, so the native bend and
+        /// slope checks still read every corner as a straight path.
+        /// </summary>
+        public static void ApplyVerticalProfile(BuildTool_Path tool, float[] radii, int[] levels, int[] anchors)
+        {
+            var previews = tool.buildPreviews;
+            int n = Math.Min(previews.Count, radii.Length);
+            if (n < 2) return;
+            bool hasOriginalPoints = tool.pathPointCount == previews.Count && tool.pathPoints != null;
+            var baseline = new Vector3[n];
+            for (int i = 0; i < n; i++)
+                baseline[i] = hasOriginalPoints ? tool.pathPoints[i] : previews[i].lpos;
+
+            for (int i = 0; i < n; i++)
+            {
+                int anchor = anchors != null && i < anchors.Length ? anchors[i] : -1;
+                if (anchor < 0 || anchor >= n || baseline[anchor].sqrMagnitude < 1e-8f)
+                {
+                    var own = baseline[i].sqrMagnitude > 1e-8f ? baseline[i].normalized : Vector3.up;
+                    ApplyNode(previews[i], own * radii[i]);
+                    continue;
+                }
+
+                Vector3 up = baseline[anchor].normalized;
+                Vector3 travel = baseline[Math.Min(n - 1, i + 1)] - baseline[Math.Max(0, i - 1)];
+                travel -= Vector3.Dot(travel, up) * up;
+                int steps = levels != null && i < levels.Length && anchor < levels.Length
+                    ? Math.Abs(levels[i] - levels[anchor])
+                    : 1;
+                // An ascending step leans forward and a descending one backward, so the
+                // native bend check reads every corner of the run as a straight path.
+                bool ascending = levels != null && i > 0 && i < levels.Length && levels[i] > levels[i - 1];
+                float lean = (ascending ? 1f : -1f) * 1e-5f * Math.Max(1, steps);
+                Vector3 dir = travel.sqrMagnitude > 1e-10f
+                    ? (up + lean * travel.normalized).normalized
+                    : up;
+                ApplyNode(previews[i], dir * radii[i]);
+            }
+        }
+
+        public static void ApplyPositions(BuildTool_Path tool, Vector3[] positions)
+        {
+            var previews = tool.buildPreviews;
+            int n = Math.Min(previews.Count, positions.Length);
+            for (int i = 0; i < n; i++) ApplyNode(previews[i], positions[i]);
+        }
+
+        private static void ApplyNode(BuildPreview bp, Vector3 position)
+        {
+            bp.lpos = position;
+            bp.lpos2 = position;
+            if (bp.isConnNode) bp.lrot = Maths.SphericalRotation(position, 0f);
+            if (IsCollision(bp.condition) || bp.condition == EBuildCondition.Ok)
+                bp.condition = EBuildCondition.Ok;
         }
 
         /// <summary>
@@ -200,12 +257,12 @@ namespace BeltOverpass
             }
         }
 
-        public static float[] CaptureAppliedRadii(BuildTool_Path tool)
+        public static Vector3[] CaptureAppliedPositions(BuildTool_Path tool)
         {
             var previews = tool.buildPreviews;
-            var radii = new float[previews.Count];
-            for (int i = 0; i < previews.Count; i++) radii[i] = previews[i].lpos.magnitude;
-            return radii;
+            var positions = new Vector3[previews.Count];
+            for (int i = 0; i < previews.Count; i++) positions[i] = previews[i].lpos;
+            return positions;
         }
 
         public static string SearchFailure(BuildTool_Path tool, out int index, out EBuildCondition condition, out bool geometryFailure)
@@ -258,6 +315,17 @@ namespace BeltOverpass
             float heightAboveRadius = 64.5f;
             try { heightAboveRadius = tool.actionBuild.history.buildMaxHeight + 0.5f; } catch { }
             return tool.planet.realRadius + heightAboveRadius;
+        }
+
+        /// <summary>True when the vertical belt construction tech has been researched.</summary>
+        public static bool VerticalConstructionUnlocked(BuildTool_Path tool)
+        {
+            try
+            {
+                return tool.actionBuild != null && tool.actionBuild.history != null &&
+                       tool.actionBuild.history.beltVerticalConstruction;
+            }
+            catch { return false; }
         }
     }
 }

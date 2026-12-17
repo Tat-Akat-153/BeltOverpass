@@ -5,13 +5,13 @@
     <RootNamespace>BeltOverpass</RootNamespace>
     <LangVersion>9.0</LangVersion>
     <Nullable>disable</Nullable>
-    <Version>1.1.0</Version>
-    <AssemblyVersion>1.1.0.0</AssemblyVersion>
-    <FileVersion>1.1.0.0</FileVersion>
+    <Version>1.2.0</Version>
+    <AssemblyVersion>1.2.0.0</AssemblyVersion>
+    <FileVersion>1.2.0.0</FileVersion>
     <Description>Automatic local height bypass for belts blocked by buildings in Dyson Sphere Program.</Description>
     <BepInExPluginGuid>TatAkat153.BeltOverpass</BepInExPluginGuid>
     <BepInExPluginName>Belt Overpass</BepInExPluginName>
-    <BepInExPluginVersion>1.1.0</BepInExPluginVersion>
+    <BepInExPluginVersion>1.2.0</BepInExPluginVersion>
     <RestoreAdditionalProjectSources>https://nuget.bepinex.dev/v3/index.json</RestoreAdditionalProjectSources>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <DebugType>embedded</DebugType>

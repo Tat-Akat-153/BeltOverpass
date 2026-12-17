@@ -12,7 +12,7 @@ namespace BeltOverpass
     {
         public const string PluginGuid = "TatAkat153.BeltOverpass";
         public const string PluginName = "Belt Overpass";
-        public const string PluginVersion = "1.1.0";
+        public const string PluginVersion = "1.2.0";
         public const string GameVersion = "0.10.35.29659";
 
         internal static Plugin Instance { get; private set; }
@@ -37,7 +37,7 @@ namespace BeltOverpass
 
             SearchHotkey = Config.Bind("Controls", "Search hotkey",
                 new KeyboardShortcut(KeyCode.C, KeyCode.LeftAlt),
-                "快捷键：在传送带路径因建筑碰撞而无效时，寻找并应用局部升降立交。默认 LeftAlt+C。 / Hotkey: find a local height bypass for a blocked belt path.");
+                "快捷键：在传送带路径因建筑碰撞而无效时，寻找并应用局部升降立交。默认 LeftAlt+C。按一次使用垂直上下（已解锁垂直建造科技时），0.35 秒内连按两次强制使用斜坡。 / Hotkey: find a local height bypass for a blocked belt path. One press uses vertical steps when the vertical construction tech is unlocked; a double press forces ramps.");
             ClearHotkey = Config.Bind("Controls", "Restore original height hotkey",
                 new KeyboardShortcut(KeyCode.R, KeyCode.LeftAlt, KeyCode.LeftShift),
                 "恢复当前路径的原始高度。默认 LeftAlt+LeftShift+R。 / Restore the original belt profile.");

@@ -22,6 +22,10 @@ internal static class Program
         DifferentObstaclesKeepDifferentClearance();
         FreeCursorEndMayRemainElevated();
         OnePressSessionFollowsPathUntilCommittedOrRestored();
+        VerticalJumpsClearObstaclesWithoutRampSpace();
+        VerticalJumpsStillKeepJunctionEdgesFlat();
+        VerticalStepsRiseAboveTheLowerNode();
+        VerticalAnchorsAlwaysPointToALowerFlattenedNode();
         ZeroLengthPathIsRejected();
 
         Console.WriteLine($"PASS: {_passed} tests");
@@ -38,6 +42,7 @@ internal static class Program
         Assert(plan.Levels[10] >= 1, "collision was not raised");
         for (int i = 1; i < nodes.Length; i++)
             Assert(Math.Abs(plan.Levels[i] - plan.Levels[i - 1]) <= 1, "ramp exceeds one half-step per grid");
+        Assert(plan.VerticalAnchors == null, "ramp plan carries vertical anchors");
     }
 
     private static void LoweringIsChosenWhenConfiguredAndAvailable()
@@ -225,6 +230,86 @@ internal static class Program
     {
         var plan = HeightPlanner.Plan(new PathNode[0], Up());
         Assert(!plan.Found, "empty path accepted");
+    }
+
+    private static void VerticalJumpsClearObstaclesWithoutRampSpace()
+    {
+        // Too tight for any slope: adjacent nodes are 0.3 m apart, so a ramp cannot
+        // change height at all between them.
+        var nodes = Straight(7, 0.3f, 202f);
+        nodes[3].Collision = true;
+        var ramp = HeightPlanner.Plan(nodes, Up());
+        Assert(!ramp.Found, "tight obstacle unexpectedly fit a ramp");
+
+        var options = Up();
+        options.VerticalJumps = true;
+        var plan = HeightPlanner.Plan(nodes, options);
+        Assert(plan.Found, plan.FailureReason);
+        Assert(plan.Levels[3] >= 1, "vertical profile did not clear the obstacle");
+        Assert(plan.Levels[0] == 0 && plan.Levels[6] == 0, "vertical profile moved an endpoint");
+    }
+
+    private static void VerticalJumpsStillKeepJunctionEdgesFlat()
+    {
+        var nodes = Straight(9, 1.25f, 202f);
+        nodes[4].Junction = true;
+        nodes[5].Collision = true;
+        var options = Up();
+        options.VerticalJumps = true;
+        var plan = HeightPlanner.Plan(nodes, options);
+        Assert(plan.Found, plan.FailureReason);
+        Assert(plan.Levels[4] == plan.Levels[3] && plan.Levels[4] == plan.Levels[5],
+            "vertical jump crossed a junction edge");
+    }
+
+    private static void VerticalStepsRiseAboveTheLowerNode()
+    {
+        var nodes = Straight(11, 1.25f, 202f);
+        nodes[4].Collision = nodes[5].Collision = true;
+        var options = Up();
+        options.VerticalJumps = true;
+        var plan = HeightPlanner.Plan(nodes, options);
+        Assert(plan.Found, plan.FailureReason);
+        Assert(plan.VerticalAnchors != null, "vertical plan carries no anchors");
+
+        int first = -1, last = -1;
+        for (int i = 0; i < plan.Levels.Length; i++)
+        {
+            if (plan.Levels[i] == 0) continue;
+            if (first < 0) first = i;
+            last = i;
+        }
+        Assert(first == 4 && last == 5, "raised plateau does not match the colliding nodes");
+        Assert(plan.VerticalAnchors[first] == first - 1, "ascent does not rise above the node before the obstacle");
+        Assert(plan.VerticalAnchors[last] == last + 1, "descent does not drop onto the node after the obstacle");
+        for (int i = 0; i < plan.Levels.Length; i++)
+            if (i != first && i != last)
+                Assert(plan.VerticalAnchors[i] < 0, "an unrelated node was moved");
+    }
+
+    private static void VerticalAnchorsAlwaysPointToALowerFlattenedNode()
+    {
+        var nodes = Straight(13, 1.25f, 202f);
+        nodes[4].Collision = nodes[5].Collision = true;
+        var options = Up();
+        options.VerticalJumps = true;
+        options.RequiredRaiseSteps = new int[nodes.Length];
+        // A taller machine behind the first one turns the plateau into a staircase.
+        options.RequiredRaiseSteps[5] = 4;
+        var plan = HeightPlanner.Plan(nodes, options);
+        Assert(plan.Found, plan.FailureReason);
+        var anchors = plan.VerticalAnchors;
+        Assert(anchors != null && anchors.Length == nodes.Length, "vertical plan carries no anchors");
+
+        for (int i = 1; i < plan.Levels.Length; i++)
+        {
+            if (plan.Levels[i] == plan.Levels[i - 1]) continue;
+            int high = plan.Levels[i] > plan.Levels[i - 1] ? i : i - 1;
+            int anchor = anchors[high];
+            Assert(anchor >= 0, $"height step at {i} leaves the higher node unmoved");
+            Assert(plan.Levels[anchor] < plan.Levels[high], "a node was moved above a node that is not lower");
+            Assert(anchors[anchor] < 0, "anchor chain was not flattened");
+        }
     }
 
     private static PathNode[] Straight(int count, float spacing, float radius)

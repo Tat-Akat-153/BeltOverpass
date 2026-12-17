@@ -65,6 +65,12 @@ namespace BeltOverpass.Core
         /// applied globally in this mode, which preserves stepped multi-obstacle paths.
         /// </summary>
         public bool UsePerNodeClearance;
+        /// <summary>
+        /// Allow an arbitrary height change between adjacent nodes instead of a
+        /// slope-limited ramp. Only usable when the game's vertical belt construction
+        /// tech is unlocked; the native condition check still decides every candidate.
+        /// </summary>
+        public bool VerticalJumps;
         public bool[] AdditionalFixedNodes;
         /// <summary>Per-node minimum raise learned from native collision checks.</summary>
         public int[] RequiredRaiseSteps;
@@ -78,6 +84,12 @@ namespace BeltOverpass.Core
         public float[] Offsets;
         public float[] Radii;
         public int[] Levels;
+        /// <summary>
+        /// Vertical mode only: index of the lower node whose horizontal position this
+        /// node adopts so the step becomes a straight vertical belt run, or -1 to keep
+        /// its own position. Chains are already flattened to the lowest node.
+        /// </summary>
+        public int[] VerticalAnchors;
         public int ChangedNodes;
         public int AscentSteps;
         public int DescentSteps;
@@ -179,7 +191,11 @@ namespace BeltOverpass.Core
                 float distance = Math.Max(0.12f, nodes[i - 1].HorizontalDistanceToNext);
                 bool flatEdge = nodes[i].Junction || nodes[i - 1].Junction;
                 float allowedChange = flatEdge ? 0f : options.MaxSlope * distance / options.HeightStep;
-                int maxDelta = flatEdge ? 0 : Math.Max(0, (int)Math.Floor(allowedChange + Epsilon));
+                int maxDelta = flatEdge
+                    ? 0
+                    : options.VerticalJumps
+                        ? int.MaxValue
+                        : Math.Max(0, (int)Math.Floor(allowedChange + Epsilon));
 
                 for (int j = 0; j < states[i].Length; j++)
                 {
@@ -292,7 +308,36 @@ namespace BeltOverpass.Core
                     plan.EstimatedBeltLength += (float)Math.Sqrt(tangent * tangent + radial * radial);
                 }
             }
+            if (options.VerticalJumps) plan.VerticalAnchors = ComputeVerticalAnchors(levels);
             return plan;
+        }
+
+        /// <summary>
+        /// The higher node of every height step moves above the lower one, so the belt
+        /// climbs straight up or down instead of leaning across one horizontal segment.
+        /// A peak keeps its ascent anchor: it rises vertically and returns over the
+        /// stretched segment that the moved node leaves behind.
+        /// </summary>
+        private static int[] ComputeVerticalAnchors(int[] levels)
+        {
+            int n = levels.Length;
+            var anchors = new int[n];
+            for (int i = 0; i < n; i++) anchors[i] = -1;
+            for (int i = 1; i < n; i++)
+            {
+                if (levels[i] > levels[i - 1])
+                    anchors[i] = i - 1;
+                else if (levels[i] < levels[i - 1] && anchors[i - 1] < 0)
+                    anchors[i - 1] = i;
+            }
+            // Every anchor points at a lower level, so following the chain terminates.
+            for (int i = 0; i < n; i++)
+            {
+                int anchor = anchors[i];
+                while (anchor >= 0 && anchors[anchor] >= 0) anchor = anchors[anchor];
+                anchors[i] = anchor;
+            }
+            return anchors;
         }
 
         private static bool TieBetter(int candidate, int incumbent, bool preferLower)

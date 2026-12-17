@@ -1,6 +1,6 @@
 # Belt Overpass / 传送带立交
 
-**Dyson Sphere Program · BepInEx 5 · 作者 Tat-Akat-153 · v1.1.0**
+**Dyson Sphere Program · BepInEx 5 · 作者 Tat-Akat-153 · v1.2.0**
 
 [English](#english) · [简体中文](#简体中文)
 
@@ -12,13 +12,16 @@
 
 当你拖拽传送带、路径穿过机器并出现“与其他物体碰撞”时，按 **一次 LeftAlt + C** 即可。本次拖拽会持续自动搜索：先尝试向上越过障碍，上升无解时自动尝试向下；越过机器并拖出足够引道后自动降回原高度。继续延长路径或遇到更多障碍时**不需要再按第二次**。确认建造、按恢复键或关闭建造工具后，本次自动会话结束。
 
+已解锁「垂直建造」科技时默认使用**垂直上下**：高度变化处把传送带直接竖起或落下，不占用引道做坡道。**0.35 秒内连按两次** `LeftAlt + C` 则让本次拖拽改用斜坡；未解锁该科技时只能用斜坡。默认垂直无解时，本次拖拽会自动改用斜坡。
+
 它**不是强制建造/关闭碰撞**。每个候选高度都会交给游戏原生 `BuildTool_Path.CheckBuildConditions()` 重新检查；碰撞、坡度、弯道、端口、物品、建造范围和科技高度限制仍由原版裁决。找不到合法路径时，保留原来的红色碰撞提示，不会生成穿墙带。
 
 ### 操作
 
 | 操作 | 默认快捷键 |
 |---|---|
-| 为当前被阻挡的传送带寻找立交 | **LeftAlt + C** |
+| 为当前被阻挡的传送带寻找立交（默认垂直上下） | **LeftAlt + C**（按一次） |
+| 本次拖拽强制使用斜坡 | **LeftAlt + C**（0.35 秒内连按两次） |
 | 恢复当前路径的原始高度 | **LeftAlt + LeftShift + R** |
 
 - 快捷键可在 `BepInEx/config/TatAkat153.BeltOverpass.cfg` 中修改，也可使用 BepInEx 配置管理器。
@@ -30,6 +33,7 @@
 ### 特性
 
 - **一次按键、全程自动**：一次触发后跟随当前拖拽持续工作，直到确认建造、手动恢复或关闭工具。
+- **默认垂直上下**：解锁「垂直建造」科技后，高度变化处直接竖起或落下；连按两次改用斜坡，未解锁该科技时只能用斜坡，垂直无解时自动改用斜坡。
 - **多障碍阶梯贴合**：不同碰撞点分别学习所需净空；高障碍高、低障碍低，障碍间在坡度允许时下降，不把整条路径抬成同一高度。
 - **向上与向下双向搜索**：默认先向上，上升受头顶空间或高度/坡度限制时自动尝试向下，而不是一律抬高或要求再次按键。
 - **半格高度**：最小高度步长为原版 `4/3` 高度格的一半，即 `2/3` 米；是否能使用仍由原版坡度/连接规则决定。
@@ -110,8 +114,8 @@ dotnet run --project tests/BeltOverpass.Tests/BeltOverpass.Tests.csproj -c Relea
 ### 验证说明
 
 - 已通过当前游戏引用程序集编译，0 警告 / 0 错误。
-- 路径规划核心包含 63 项无 Unity 依赖的回归测试，覆盖半格、多障碍阶梯、一次按键会话、自由末端与回落、接口固定、弯道水平、地面/高度上限、定向净空学习、坡道不足与原有坡道保留。
-- 当前开发环境没有游戏本体，**尚未进行实机建造验收**。首次在新游戏版本使用时，建议先在测试存档确认：跨机器直行、连续多台机器、下降、转弯后升降、已有传送带接口及点击建造。若原版更新改变内部 API，请查看 Release 的兼容版本说明。
+- 路径规划核心包含 95 项无 Unity 依赖的回归测试，覆盖半格、多障碍阶梯、一次按键会话、自由末端与回落、接口固定、弯道水平、地面/高度上限、定向净空学习、坡道不足、原有坡道保留与垂直台阶对齐。
+- **尚未进行实机建造验收**。首次在新游戏版本使用时，建议先在测试存档确认：跨机器直行、连续多台机器、下降、转弯后升降、已有传送带接口及点击建造，并分别确认垂直上下与连按两次的斜坡模式。若原版更新改变内部 API，请查看 Release 的兼容版本说明。
 
 ### 许可证
 
@@ -123,7 +127,7 @@ MIT。详见 [LICENSE](LICENSE)。
 
 ### Overview
 
-When a belt path collides with a building, press **LeftAlt+C**. Belt Overpass searches for a local vertical profile that clears the obstacle and returns to the original height afterwards.
+When a belt path collides with a building, press **LeftAlt+C**. Belt Overpass searches for a local vertical profile that clears the obstacle and returns to the original height afterwards. With the vertical construction tech unlocked the belt steps straight up and down by default; a double press within 0.35 s forces ramps, and without that tech only ramps are possible.
 
 This does **not** disable collisions or force placement. Every candidate is checked by the game's native `BuildTool_Path.CheckBuildConditions()`, including slope, bend, port, item, reach and height-limit rules. If no valid profile exists, the vanilla collision error remains.
 
@@ -131,7 +135,8 @@ This does **not** disable collisions or force placement. Every candidate is chec
 
 | Action | Default |
 |---|---|
-| Find a bypass for the current blocked belt | **LeftAlt+C** |
+| Find a bypass for the current blocked belt (vertical by default) | **LeftAlt+C** (single press) |
+| Force ramps for the current drag | **LeftAlt+C** (double press within 0.35 s) |
 | Restore the original profile | **LeftAlt+LeftShift+R** |
 
 The hotkeys and behavior are configurable in `BepInEx/config/TatAkat153.BeltOverpass.cfg`. LDBTool is optional and is **not** required.
@@ -150,7 +155,7 @@ The plugin is a single DLL and does not add items or change save data. It can be
 
 Built against game assemblies `0.10.35.29659`, BepInEx `5.4.21`, and .NET Framework 4.7.2. The implementation uses Harmony postfixes only; it does not rewrite native collision code or send custom multiplayer packets.
 
-Compilation and 63 geometry/interaction regression tests pass. The sandbox does not contain the game, so in-game construction validation is still required. If a route has insufficient straight approach space, blocked headroom, occupied ports or invalid bends, the original collision/error prompt is intentionally preserved.
+Compilation and 95 geometry/interaction regression tests pass. In-game construction validation is still required. If a route has insufficient straight approach space, blocked headroom, occupied ports or invalid bends, the original collision/error prompt is intentionally preserved.
 
 ### License
 
