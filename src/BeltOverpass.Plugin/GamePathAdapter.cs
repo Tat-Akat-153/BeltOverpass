@@ -231,6 +231,111 @@ namespace BeltOverpass
             for (int i = 0; i < n; i++) ApplyNode(previews[i], positions[i]);
         }
 
+        /// <summary>
+        /// Replace the whole preview chain with an arbitrary node sequence (A* route).
+        /// Endpoint port links and cover metadata from the native previews are preserved;
+        /// intermediate nodes become plain belt nodes linked to their neighbours.
+        /// </summary>
+        public static void ApplyCustomPositions(BuildTool_Path tool, Vector3[] positions)
+        {
+            if (tool == null || positions == null || positions.Length < 2) return;
+            var previews = tool.buildPreviews;
+            if (previews == null || previews.Count == 0) return;
+
+            var nativeFirst = previews[0];
+            var nativeLast = previews[previews.Count - 1];
+            ItemProto item = nativeFirst.item;
+            PrefabDesc desc = nativeFirst.desc;
+            int firstInputObj = nativeFirst.inputObjId;
+            int firstInputFrom = nativeFirst.inputFromSlot;
+            int firstInputTo = nativeFirst.inputToSlot;
+            int firstInputOffset = nativeFirst.inputOffset;
+            int firstAddonObj = nativeFirst.addonObjId;
+            int firstAddonArea = nativeFirst.addonAreaIdx;
+            int firstCover = nativeFirst.coverObjId;
+            bool firstWillRemove = nativeFirst.willRemoveCover;
+            bool firstWillReconstruct = nativeFirst.willReconstructCover;
+            EBuildCondition firstCondition = EndpointCondition(nativeFirst.condition);
+            int lastOutputObj = nativeLast.outputObjId;
+            int lastOutputFrom = nativeLast.outputFromSlot;
+            int lastOutputTo = nativeLast.outputToSlot;
+            int lastOutputOffset = nativeLast.outputOffset;
+            int lastAddonObj = nativeLast.addonObjId;
+            int lastAddonArea = nativeLast.addonAreaIdx;
+            int lastCover = nativeLast.coverObjId;
+            bool lastWillRemove = nativeLast.willRemoveCover;
+            bool lastWillReconstruct = nativeLast.willReconstructCover;
+            EBuildCondition lastCondition = EndpointCondition(nativeLast.condition);
+
+            int n = positions.Length;
+            while (previews.Count < n) previews.Add(new BuildPreview());
+            while (previews.Count > n) previews.RemoveAt(previews.Count - 1);
+
+            for (int i = 0; i < n; i++)
+            {
+                var bp = previews[i];
+                bp.ResetAll();
+                bp.item = item;
+                bp.desc = desc;
+                bp.lpos = positions[i];
+                bp.lpos2 = positions[i];
+                bp.lrot = Maths.SphericalRotation(positions[i], 0f);
+                bp.isConnNode = true;
+                bp.needModel = false;
+                bp.genNearColliderArea2 = (i % 6 == 0 || i == n - 1) ? 25f : 0f;
+                bp.condition = EBuildCondition.Ok;
+            }
+            for (int i = 0; i < n - 1; i++)
+            {
+                previews[i].output = previews[i + 1];
+                previews[i].outputObjId = 0;
+                previews[i].outputFromSlot = 0;
+                previews[i].outputToSlot = 1;
+                previews[i].outputOffset = 0;
+            }
+
+            var first = previews[0];
+            first.inputObjId = firstInputObj;
+            first.inputFromSlot = firstInputFrom;
+            first.inputToSlot = firstInputTo;
+            first.inputOffset = firstInputOffset;
+            first.addonObjId = firstAddonObj;
+            first.addonAreaIdx = firstAddonArea;
+            first.coverObjId = firstCover;
+            first.willRemoveCover = firstWillRemove;
+            first.willReconstructCover = firstWillReconstruct;
+            first.condition = firstCondition;
+
+            var last = previews[n - 1];
+            last.outputObjId = lastOutputObj;
+            last.outputFromSlot = lastOutputFrom;
+            last.outputToSlot = lastOutputTo;
+            last.outputOffset = lastOutputOffset;
+            last.addonObjId = lastAddonObj;
+            last.addonAreaIdx = lastAddonArea;
+            last.coverObjId = lastCover;
+            last.willRemoveCover = lastWillRemove;
+            last.willReconstructCover = lastWillReconstruct;
+            last.condition = lastCondition;
+            if (lastOutputObj != 0) last.output = null;
+        }
+
+        private static EBuildCondition EndpointCondition(EBuildCondition condition)
+        {
+            switch (condition)
+            {
+                case EBuildCondition.Occupied:
+                case EBuildCondition.NeedConn:
+                case EBuildCondition.TooShort:
+                case EBuildCondition.NeedExport:
+                case EBuildCondition.BeltCannotConnectToBuilding:
+                case EBuildCondition.BeltCannotConnectToBuildingWithInserterTip:
+                    return condition;
+                default:
+                    return EBuildCondition.Ok;
+            }
+        }
+
         private static void ApplyNode(BuildPreview bp, Vector3 position)
         {
             bp.lpos = position;

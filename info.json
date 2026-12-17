@@ -4,14 +4,14 @@
   "internalName": "BeltOverpass",
   "guid": "TatAkat153.BeltOverpass",
   "namespace": "TatAkat153.BeltOverpass",
-  "version": "1.3.1",
-  "versionNumber": "1.3.1",
+  "version": "1.4.0",
+  "versionNumber": "1.4.0",
   "author": "Tat-Akat-153",
   "authors": [
     "Tat-Akat-153"
   ],
-  "description": "传送带穿过机器并提示碰撞时，只需按一次 LeftAlt+C：本次拖拽会持续自动寻找立交路径，继续延长或遇到更多障碍无需再按。已解锁垂直建造科技时，对每段障碍分别计算「垂直上下」和「左右偏移」，取更短者并合并成一条路线（长带可以一段上下、一段左右）。垂直先把整段抬成大方块，再把引道削成一级一级的楼梯，让高柱避开机器周边的传送带；升降被挡时自动往外挪。障碍拖到末端、尚未连接时保持抬高，不再要求留出下降引道。起点或转弯离障碍太近、放不下渐变或升降引道时，会继续向前找位置：左右偏移可直接从障碍处开始，垂直搜索会跳过转弯继续向前，实在没有直线位置才把转弯点本身作为竖柱顶。0.35 秒内连按两次改用斜坡，未解锁该科技时只能用斜坡；上下与左右都不可用时单向回退斜坡。找不到合法路径时保留原版碰撞提示。",
-  "descriptionEn": "Press LeftAlt+C once on a blocked belt path: the current drag keeps searching automatically as you extend it or meet more obstacles. When the vertical construction tech is unlocked, every obstacle run is given both a vertical climb and a sideways offset; the shorter one is kept and the chosen spans are merged into one route, so a long belt can climb over one machine and go around the next. Vertical bypasses raise the whole stretch as one block and carve the approaches into one-level stairs, moving tall columns away from surrounding belts; a blocked column shifts outward. A free cursor end stays elevated instead of requiring a descent approach. A double press forces ramps, without the tech only ramps are possible, and a drag with no vertical or sideways solution falls back to ramps. If no valid route exists, the vanilla collision error is preserved.",
+  "description": "传送带穿过机器并提示碰撞时，只需按一次 LeftAlt+C：本次拖拽会持续自动寻找立交路径，继续延长或遇到更多障碍无需再按。默认先用局部走廊 A* 搜索全局最短可行路线：在沿拖拽方向的局部球面网格上，综合平地、左右偏移、斜坡和垂直上下（需科技）计算最短路径，并遵守原版「转弯不能升降」等几何规则，再把生成的节点序列交给原版完整校验。A* 不可用或被原版拒绝时，自动回退到逐段避障：每段障碍分别计算「垂直上下」（大方块削成楼梯）和「左右偏移」，取更短者并合并；仍不行再回退斜坡。障碍拖到末端、尚未连接时保持抬高；起点或转弯离障碍太近时会继续向前找位置。0.35 秒内连按两次强制使用斜坡。找不到合法路径时保留原版碰撞提示。",
+  "descriptionEn": "Press LeftAlt+C once on a blocked belt path: the current drag keeps searching automatically as you extend it or meet more obstacles. A local corridor A* first searches for the shortest feasible route on a spherical grid along the drag, combining flat steps, sideways offsets, ramps and vertical steps (when the vertical construction tech is unlocked) while respecting native rules such as no lifting on a bend; the resulting node chain is then handed to the native build check. If A* is unavailable or rejected, it falls back to per-obstacle planning: each obstacle run gets both a vertical climb (a block carved into stairs) and a sideways offset, the shorter one is kept and spans merge; ramps are the last fallback. A free cursor end stays elevated, and a start or bend too close to an obstacle keeps searching forward. A double press forces ramps. If no valid route exists, the vanilla collision error is preserved.",
   "summary": "为被机器挡住的传送带自动寻找可验证的局部升降立交。 / Automatic verified vertical bypasses for blocked belts.",
   "homepage": "https://github.com/Tat-Akat-153/BeltOverpass",
   "repository": "https://github.com/Tat-Akat-153/BeltOverpass",
@@ -77,6 +77,7 @@
   ],
   "features": [
     "One hotkey press follows the entire current drag until commit, restore or close",
+    "Local corridor A* finds the shortest feasible route (flat, sideways, ramp or vertical) and is verified natively",
     "Per-obstacle choice between vertical climb and sideways offset, shorter wins and both combine in one route",
     "Vertical block raised first, then carved into one-level stairs on the approaches",
     "Blocked columns shift outward automatically; bends lengthen their ramps or switch mode",
@@ -99,7 +100,7 @@
   "testedGameVersion": "0.10.35.29659",
   "validation": {
     "compilation": "0 warnings, 0 errors",
-    "coreRegressionTests": 181,
+    "coreRegressionTests": 213,
     "inGameConstructionTested": false,
     "note": "Compiled against the installed game assemblies and the geometry tests pass; in-game construction validation remains recommended."
   }

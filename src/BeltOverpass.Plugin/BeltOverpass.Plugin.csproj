@@ -5,13 +5,13 @@
     <RootNamespace>BeltOverpass</RootNamespace>
     <LangVersion>9.0</LangVersion>
     <Nullable>disable</Nullable>
-    <Version>1.3.1</Version>
-    <AssemblyVersion>1.3.1.0</AssemblyVersion>
-    <FileVersion>1.3.1.0</FileVersion>
+    <Version>1.4.0</Version>
+    <AssemblyVersion>1.4.0.0</AssemblyVersion>
+    <FileVersion>1.4.0.0</FileVersion>
     <Description>Automatic local height bypass for belts blocked by buildings in Dyson Sphere Program.</Description>
     <BepInExPluginGuid>TatAkat153.BeltOverpass</BepInExPluginGuid>
     <BepInExPluginName>Belt Overpass</BepInExPluginName>
-    <BepInExPluginVersion>1.3.1</BepInExPluginVersion>
+    <BepInExPluginVersion>1.4.0</BepInExPluginVersion>
     <RestoreAdditionalProjectSources>https://nuget.bepinex.dev/v3/index.json</RestoreAdditionalProjectSources>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <DebugType>embedded</DebugType>
@@ -32,6 +32,7 @@
     <Compile Include="..\BeltOverpass.Core\SquarePlanner.cs" Link="Core\SquarePlanner.cs" />
     <Compile Include="..\BeltOverpass.Core\LateralPlanner.cs" Link="Core\LateralPlanner.cs" />
     <Compile Include="..\BeltOverpass.Core\CombinedPlanner.cs" Link="Core\CombinedPlanner.cs" />
+    <Compile Include="..\BeltOverpass.Core\AStarPlanner.cs" Link="Core\AStarPlanner.cs" />
   </ItemGroup>
 
   <Target Name="RemoveLocalCopyOfReferencedAssemblies" AfterTargets="Build">

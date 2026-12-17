@@ -41,6 +41,10 @@ internal static class Program
         LateralCanStartAtFirstMovableNode();
         VerticalFallsBackToBendTopWhenNoStraightFoot();
         CombinedMixesStartLateralAndLaterVertical();
+        AStarFindsStraightPath();
+        AStarRoutesAroundBlockedCells();
+        AStarClimbsOverObstacleAndReturns();
+        AStarNeverTurnsWhileSloped();
         ZeroLengthPathIsRejected();
 
         Console.WriteLine($"PASS: {_passed} tests");
@@ -555,6 +559,102 @@ internal static class Program
         Assert(plan.Spans[0].Mode == BypassMode.Lateral && plan.Spans[0].Taper == 0,
             "start-adjacent obstacle did not start its sideways offset at the first movable node");
         Assert(plan.Spans[1].Mode == BypassMode.Vertical, "bend-adjacent machine row did not use vertical bypass");
+    }
+
+    private static AStarOptions AStarGrid(int uCount, int vCount)
+    {
+        return new AStarOptions
+        {
+            UCount = uCount,
+            VCount = vCount,
+            StartU = 0,
+            StartV = vCount / 2,
+            StartLevel = 0,
+            GoalU = uCount - 1,
+            GoalV = vCount / 2,
+            GoalLevel = 0,
+            MinLevel = 0,
+            MaxLevel = 6,
+            AllowVertical = true,
+            AllowRamp = true
+        };
+    }
+
+    private static void AStarFindsStraightPath()
+    {
+        var o = AStarGrid(6, 5);
+        var r = AStarPlanner.Plan(o);
+        Assert(r.Found, r.FailureReason);
+        Assert(r.Steps.Count == 6, "straight path should use every cell");
+        for (int i = 0; i < r.Steps.Count; i++)
+            Assert(r.Steps[i].U == i && r.Steps[i].V == o.StartV && r.Steps[i].Level == 0,
+                "straight path deviated");
+    }
+
+    private static void AStarRoutesAroundBlockedCells()
+    {
+        var o = AStarGrid(8, 5);
+        o.AllowVertical = false;
+        o.AllowRamp = false;
+        o.IsBlocked = (u, v, l) => u >= 3 && u <= 4 && v == o.StartV && l == 0;
+        var r = AStarPlanner.Plan(o);
+        Assert(r.Found, r.FailureReason);
+        bool detoured = false;
+        foreach (var s in r.Steps)
+        {
+            Assert(!(s.U >= 3 && s.U <= 4 && s.V == o.StartV && s.Level == 0), "path crossed a blocked cell");
+            if (s.V != o.StartV) detoured = true;
+        }
+        Assert(detoured, "path did not detour sideways");
+    }
+
+    private static void AStarClimbsOverObstacleAndReturns()
+    {
+        var o = AStarGrid(8, 5);
+        o.IsBlocked = (u, v, l) => u >= 3 && u <= 4 && v == o.StartV && l < 2;
+        var r = AStarPlanner.Plan(o);
+        Assert(r.Found, r.FailureReason);
+        int maxLevel = 0;
+        foreach (var s in r.Steps)
+        {
+            Assert(!(s.U >= 3 && s.U <= 4 && s.V == o.StartV && s.Level < 2), "path crossed the obstacle");
+            if (s.Level > maxLevel) maxLevel = s.Level;
+        }
+        Assert(maxLevel >= 2, "path did not climb over the obstacle");
+        Assert(r.Steps[r.Steps.Count - 1].Level == 0, "path did not return to the goal level");
+    }
+
+    private static void AStarNeverTurnsWhileSloped()
+    {
+        var o = AStarGrid(10, 7);
+        // A wall that forces a climb and a sideways detour.
+        o.IsBlocked = (u, v, l) => u >= 4 && u <= 5 && l < 2;
+        var r = AStarPlanner.Plan(o);
+        Assert(r.Found, r.FailureReason);
+        for (int i = 1; i + 1 < r.Steps.Count; i++)
+        {
+            var prev = r.Steps[i - 1];
+            var cur = r.Steps[i];
+            var next = r.Steps[i + 1];
+            int d1 = HorizontalDir(prev, cur);
+            int d2 = HorizontalDir(cur, next);
+            if (d1 >= 0 && d2 >= 0 && d1 != d2)
+            {
+                Assert(prev.Level == cur.Level && cur.Level == next.Level,
+                    "path turned while sloped");
+            }
+        }
+    }
+
+    private static int HorizontalDir(AStarStep a, AStarStep b)
+    {
+        int du = b.U - a.U;
+        int dv = b.V - a.V;
+        if (du > 0) return 0;
+        if (du < 0) return 1;
+        if (dv > 0) return 2;
+        if (dv < 0) return 3;
+        return -1;
     }
 
     private static PathNode[] Straight(int count, float spacing, float radius)

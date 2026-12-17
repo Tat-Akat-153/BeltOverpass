@@ -17,6 +17,7 @@ namespace BeltOverpass
     internal enum RoutePhase
     {
         None,
+        AStar,
         Combined,
         Ramp
     }
@@ -58,6 +59,9 @@ namespace BeltOverpass
 
         // Combined per-obstacle bypass (vertical climb vs sideways offset, shorter wins).
         public RoutePhase Phase;
+        public Vector3[] AStarPositions;
+        public bool AStarTried;
+        public bool CustomPathActive;
         public CombinedPlan Combined;
         public int CombinedCandidates;
         public float[] RouteMinRadius;
@@ -215,6 +219,9 @@ namespace BeltOverpass
         private static void ResetRoute(SearchState state)
         {
             state.Phase = RoutePhase.None;
+            state.AStarPositions = null;
+            state.AStarTried = false;
+            state.CustomPathActive = false;
             state.Combined = null;
             state.CombinedCandidates = 0;
             state.RouteMinRadius = null;
@@ -288,6 +295,15 @@ namespace BeltOverpass
                 return;
             }
 
+            if (state.Mode == SearchMode.Applied && state.CustomPathActive &&
+                state.VerifiedPositions != null && state.VerifiedPositions.Length >= 2)
+            {
+                GamePathAdapter.ApplyCustomPositions(tool, state.VerifiedPositions);
+                state.CandidateAppliedThisFrame = true;
+                state.LastAppliedFrame = tool.frame;
+                return;
+            }
+
             if (state.Mode == SearchMode.Applied && state.VerifiedPositions != null &&
                 state.VerifiedPositions.Length == tool.buildPreviews.Count)
             {
@@ -304,7 +320,7 @@ namespace BeltOverpass
             }
 
             if (state.Mode == SearchMode.Searching && HasCandidate(state) &&
-                CandidateLength(state) == tool.buildPreviews.Count)
+                (state.Phase == RoutePhase.AStar || CandidateLength(state) == tool.buildPreviews.Count))
             {
                 ApplyCandidate(tool, state);
                 state.CandidateAppliedThisFrame = true;
@@ -436,25 +452,30 @@ namespace BeltOverpass
             state.LastFailure = failure ?? "CheckBuildConditions=false";
             state.FailureNode = index;
             state.FailureCondition = condition;
+            if (state.Phase == RoutePhase.AStar) return RejectAStar(tool, state, index, condition, geometryFailure);
             if (state.Phase == RoutePhase.Combined) return RejectCombined(tool, state, index, condition, geometryFailure);
             return RejectRamp(tool, state, index, condition, geometryFailure);
         }
 
         private static bool HasCandidate(SearchState state)
         {
+            if (state.Phase == RoutePhase.AStar) return state.AStarPositions != null;
             if (state.Phase == RoutePhase.Combined) return state.Combined != null;
             return state.Phase == RoutePhase.Ramp && state.Plan != null;
         }
 
         private static int CandidateLength(SearchState state)
         {
+            if (state.Phase == RoutePhase.AStar) return state.AStarPositions.Length;
             if (state.Phase == RoutePhase.Combined) return state.Combined.Radii.Length;
             return state.Plan.Radii.Length;
         }
 
         private static void ApplyCandidate(BuildTool_Path tool, SearchState state)
         {
-            if (state.Phase == RoutePhase.Combined)
+            if (state.Phase == RoutePhase.AStar)
+                GamePathAdapter.ApplyCustomPositions(tool, state.AStarPositions);
+            else if (state.Phase == RoutePhase.Combined)
                 GamePathAdapter.ApplyCombinedProfile(tool, state.Combined.Radii, state.Combined.Anchors, state.Combined.LateralOffsets);
             else
                 GamePathAdapter.ApplyRadii(tool, state.Plan.Radii);
@@ -471,6 +492,16 @@ namespace BeltOverpass
             state.LastRejectedSignature = 0;
             state.StatusUntil = Time.realtimeSinceStartup + 6f;
 
+            if (state.Phase == RoutePhase.AStar)
+            {
+                state.AStarPositions = null;
+                state.CustomPathActive = true;
+                state.Phase = RoutePhase.None;
+                state.Status = $"立交路径已验证（A* 最短路径）：{state.VerifiedPositions.Length} 节点";
+                Plugin.Log.LogInfo($"[Overpass] A* verified: nodes={state.VerifiedPositions.Length}");
+                return true;
+            }
+
             if (state.Phase == RoutePhase.Combined)
             {
                 var plan = state.Combined;
@@ -485,6 +516,48 @@ namespace BeltOverpass
             state.Status = DescribeRamp(state.Plan);
             Plugin.Diagnostic($"Verified ramp candidate #{state.CandidateIndex}, cost={state.Plan.Cost}, changed={state.Plan.ChangedNodes}");
             return true;
+        }
+
+        private static bool RejectAStar(BuildTool_Path tool, SearchState state, int index,
+            EBuildCondition condition, bool geometryFailure)
+        {
+            state.AStarPositions = null;
+            state.CustomPathActive = false;
+            Plugin.Log.LogInfo($"[Overpass] A* rejected: {condition} at {index}");
+            if (!geometryFailure)
+            {
+                Exhaust(state, "原路径还有与高度无关的限制：" + condition);
+                return false;
+            }
+            if (condition == EBuildCondition.NeedExport)
+            {
+                Exhaust(state, "继续把传送带拖过接口；路径延长后会自动重试");
+                return false;
+            }
+            FallbackToCombined(tool, state, condition + " @" + index);
+            return false;
+        }
+
+        private static void FallbackToCombined(BuildTool_Path tool, SearchState state, string reason)
+        {
+            state.AStarPositions = null;
+            state.CustomPathActive = false;
+            state.Phase = RoutePhase.Combined;
+            state.Combined = null;
+            state.CombinedCandidates = 0;
+            state.RouteMinRadius = null;
+            state.AscentShift = null;
+            state.DescentShift = null;
+            state.TopFailures = null;
+            state.ForcedMode = null;
+            state.LateralCells = null;
+            state.LateralSide = null;
+            state.LateralTaper = null;
+            state.LateralTaperOut = null;
+            state.LastRejectedSignature = 0;
+            state.Status = "A* 未成功（" + reason + "），改用逐段避障…";
+            state.StatusUntil = Time.realtimeSinceStartup + 8f;
+            Plugin.Log.LogInfo("[Overpass] A* fallback: " + reason);
         }
 
         private static bool RejectCombined(BuildTool_Path tool, SearchState state, int index,
@@ -897,12 +970,12 @@ namespace BeltOverpass
             state.Mode = SearchMode.Searching;
             state.Slope = Math.Min(Plugin.MaxSlope.Value, NativeSlopeLimit(tool));
             bool tech = GamePathAdapter.VerticalConstructionUnlocked(tool);
-            state.Phase = !state.ForceRamp && tech ? RoutePhase.Combined : RoutePhase.Ramp;
-            state.Status = state.Phase == RoutePhase.Combined
-                ? "正在规划每段障碍的上下/左右避障（取更短方案）…"
+            state.Phase = !state.ForceRamp ? RoutePhase.AStar : RoutePhase.Ramp;
+            state.Status = state.Phase == RoutePhase.AStar
+                ? "正在用 A* 搜索最短可行路径…"
                 : "正在比较上升与下降斜坡方案…";
             state.StatusUntil = Time.realtimeSinceStartup + 8f;
-            Plugin.Diagnostic($"Start search {state.Fingerprint}; nodes={state.Nodes.Length}; manual={manual}; phase={state.Phase}");
+            Plugin.Diagnostic($"Start search {state.Fingerprint}; nodes={state.Nodes.Length}; manual={manual}; phase={state.Phase}; tech={tech}");
         }
 
         private static float NativeSlopeLimit(BuildTool_Path tool)
@@ -918,8 +991,36 @@ namespace BeltOverpass
 
         private static void PrepareNextPlan(BuildTool_Path tool, SearchState state)
         {
-            if (state.Phase == RoutePhase.Combined) PrepareCombined(tool, state);
+            if (state.Phase == RoutePhase.AStar) PrepareAStar(tool, state);
+            else if (state.Phase == RoutePhase.Combined) PrepareCombined(tool, state);
             else PrepareRamp(tool, state);
+        }
+
+        private static void PrepareAStar(BuildTool_Path tool, SearchState state)
+        {
+            if (state.AStarTried)
+            {
+                FallbackToCombined(tool, state, "A* 未找到可行路线");
+                return;
+            }
+            state.AStarTried = true;
+            string reason;
+            Vector3[] positions;
+            try { positions = AStarRoute.FindRoute(tool, out reason); }
+            catch (Exception ex)
+            {
+                FallbackToCombined(tool, state, "A* 异常：" + ex.Message);
+                return;
+            }
+            if (positions == null || positions.Length < 2)
+            {
+                FallbackToCombined(tool, state, reason ?? "A* 无解");
+                return;
+            }
+            state.AStarPositions = positions;
+            state.Status = $"A* 已找到最短路径：{positions.Length} 节点";
+            state.StatusUntil = Time.realtimeSinceStartup + 8f;
+            Plugin.Log.LogInfo($"[Overpass] A* route: nodes={positions.Length}");
         }
 
         private static void PrepareCombined(BuildTool_Path tool, SearchState state)
