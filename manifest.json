@@ -1,8 +1,8 @@
 {
   "name": "BeltOverpass",
-  "version_number": "1.4.0",
+  "version_number": "1.5.0",
   "website_url": "https://github.com/Tat-Akat-153/BeltOverpass",
-  "description": "Press LeftAlt+C once: a local corridor A* finds the shortest feasible belt route (flat, ramp or vertical, sideways or over obstacles) and hands it to the native build check; falls back to per-obstacle planning when A* cannot be verified. 传送带被挡住时按一次即可自动避障：用局部走廊 A* 搜索全局最短可行路线（平地、斜坡或垂直上下，左右绕行或翻越机器），再交给原版完整校验；A* 不通过时回退到逐段避障。",
+  "description": "Press LeftAlt+C once: a global spherical A* searches from the drag start to the drag end for the shortest feasible belt route (flat, ramp or vertical, sideways or over obstacles, no corridor width or length limit) and hands it to the native build check; falls back to per-obstacle planning when A* cannot be verified. 传送带被挡住时按一次即可自动避障：用全局球面 A* 从起点到终点搜索最短可行路线（平地、斜坡或垂直上下，左右绕行或翻越机器，取消走廊宽度和长度限制），再交给原版完整校验；A* 不通过时回退到逐段避障。",
   "dependencies": [
     "xiaoye97-BepInEx-5.4.17"
   ]

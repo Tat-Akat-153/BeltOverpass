@@ -45,6 +45,7 @@ internal static class Program
         AStarRoutesAroundBlockedCells();
         AStarClimbsOverObstacleAndReturns();
         AStarNeverTurnsWhileSloped();
+        AStarHandlesLongPathsAndWideDetours();
         ZeroLengthPathIsRejected();
 
         Console.WriteLine($"PASS: {_passed} tests");
@@ -563,15 +564,18 @@ internal static class Program
 
     private static AStarOptions AStarGrid(int uCount, int vCount)
     {
+        int half = vCount / 2;
         return new AStarOptions
         {
-            UCount = uCount,
-            VCount = vCount,
+            UMin = 0,
+            UMax = uCount - 1,
+            VMin = -half,
+            VMax = vCount - half - 1,
             StartU = 0,
-            StartV = vCount / 2,
+            StartV = 0,
             StartLevel = 0,
             GoalU = uCount - 1,
-            GoalV = vCount / 2,
+            GoalV = 0,
             GoalLevel = 0,
             MinLevel = 0,
             MaxLevel = 6,
@@ -644,6 +648,25 @@ internal static class Program
                     "path turned while sloped");
             }
         }
+    }
+
+    private static void AStarHandlesLongPathsAndWideDetours()
+    {
+        var longPath = AStarGrid(140, 5);
+        var longResult = AStarPlanner.Plan(longPath);
+        Assert(longResult.Found, longResult.FailureReason);
+        Assert(longResult.Steps.Count == 140, "long straight path should use every cell");
+
+        var wide = AStarGrid(24, 30);
+        wide.AllowVertical = false;
+        wide.AllowRamp = false;
+        wide.IsBlocked = (u, v, l) => u == 10 && v >= -12 && v <= 12;
+        var detour = AStarPlanner.Plan(wide);
+        Assert(detour.Found, detour.FailureReason);
+        int maxAbsV = 0;
+        foreach (var s in detour.Steps)
+            if (Math.Abs(s.V) > maxAbsV) maxAbsV = Math.Abs(s.V);
+        Assert(maxAbsV >= 13, "detour did not go past the old corridor width");
     }
 
     private static int HorizontalDir(AStarStep a, AStarStep b)

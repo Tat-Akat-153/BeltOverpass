@@ -4,14 +4,14 @@
   "internalName": "BeltOverpass",
   "guid": "TatAkat153.BeltOverpass",
   "namespace": "TatAkat153.BeltOverpass",
-  "version": "1.4.0",
-  "versionNumber": "1.4.0",
+  "version": "1.5.0",
+  "versionNumber": "1.5.0",
   "author": "Tat-Akat-153",
   "authors": [
     "Tat-Akat-153"
   ],
-  "description": "传送带穿过机器并提示碰撞时，只需按一次 LeftAlt+C：本次拖拽会持续自动寻找立交路径，继续延长或遇到更多障碍无需再按。默认先用局部走廊 A* 搜索全局最短可行路线：在沿拖拽方向的局部球面网格上，综合平地、左右偏移、斜坡和垂直上下（需科技）计算最短路径，并遵守原版「转弯不能升降」等几何规则，再把生成的节点序列交给原版完整校验。A* 不可用或被原版拒绝时，自动回退到逐段避障：每段障碍分别计算「垂直上下」（大方块削成楼梯）和「左右偏移」，取更短者并合并；仍不行再回退斜坡。障碍拖到末端、尚未连接时保持抬高；起点或转弯离障碍太近时会继续向前找位置。0.35 秒内连按两次强制使用斜坡。找不到合法路径时保留原版碰撞提示。",
-  "descriptionEn": "Press LeftAlt+C once on a blocked belt path: the current drag keeps searching automatically as you extend it or meet more obstacles. A local corridor A* first searches for the shortest feasible route on a spherical grid along the drag, combining flat steps, sideways offsets, ramps and vertical steps (when the vertical construction tech is unlocked) while respecting native rules such as no lifting on a bend; the resulting node chain is then handed to the native build check. If A* is unavailable or rejected, it falls back to per-obstacle planning: each obstacle run gets both a vertical climb (a block carved into stairs) and a sideways offset, the shorter one is kept and spans merge; ramps are the last fallback. A free cursor end stays elevated, and a start or bend too close to an obstacle keeps searching forward. A double press forces ramps. If no valid route exists, the vanilla collision error is preserved.",
+  "description": "传送带穿过机器并提示碰撞时，只需按一次 LeftAlt+C：本次拖拽会持续自动寻找立交路径，继续延长或遇到更多障碍无需再按。默认先用全局球面 A* 从起点到终点搜索最短可行路线：以起点到终点的大圆为轴建立球面坐标，取消走廊宽度和长度限制（横向与纵向均可绕行上百米），综合平地、左右偏移、斜坡和垂直上下（需科技）计算最短路径，并遵守原版「转弯不能升降」等几何规则，再把生成的节点序列交给原版完整校验。A* 不可用或被原版拒绝时，自动回退到逐段避障：每段障碍分别计算「垂直上下」（大方块削成楼梯）和「左右偏移」，取更短者并合并；仍不行再回退斜坡。障碍拖到末端、尚未连接时保持抬高；起点或转弯离障碍太近时会继续向前找位置。0.35 秒内连按两次强制使用斜坡。找不到合法路径时保留原版碰撞提示。",
+  "descriptionEn": "Press LeftAlt+C once on a blocked belt path: the current drag keeps searching automatically as you extend it or meet more obstacles. A global spherical A* searches from the drag start to the drag end for the shortest feasible route with no corridor width or length limit, combining flat steps, sideways offsets, ramps and vertical steps (when the vertical construction tech is unlocked) while respecting native rules such as no lifting on a bend; the resulting node chain is then handed to the native build check. If A* is unavailable or rejected, it falls back to per-obstacle planning: each obstacle run gets both a vertical climb (a block carved into stairs) and a sideways offset, the shorter one is kept and spans merge; ramps are the last fallback. A free cursor end stays elevated, and a start or bend too close to an obstacle keeps searching forward. A double press forces ramps. If no valid route exists, the vanilla collision error is preserved.",
   "summary": "为被机器挡住的传送带自动寻找可验证的局部升降立交。 / Automatic verified vertical bypasses for blocked belts.",
   "homepage": "https://github.com/Tat-Akat-153/BeltOverpass",
   "repository": "https://github.com/Tat-Akat-153/BeltOverpass",
@@ -77,7 +77,7 @@
   ],
   "features": [
     "One hotkey press follows the entire current drag until commit, restore or close",
-    "Local corridor A* finds the shortest feasible route (flat, sideways, ramp or vertical) and is verified natively",
+    "Global spherical A* from start to end finds the shortest feasible route (flat, sideways, ramp or vertical) with no corridor limits and is verified natively",
     "Per-obstacle choice between vertical climb and sideways offset, shorter wins and both combine in one route",
     "Vertical block raised first, then carved into one-level stairs on the approaches",
     "Blocked columns shift outward automatically; bends lengthen their ramps or switch mode",
@@ -100,7 +100,7 @@
   "testedGameVersion": "0.10.35.29659",
   "validation": {
     "compilation": "0 warnings, 0 errors",
-    "coreRegressionTests": 213,
+    "coreRegressionTests": 217,
     "inGameConstructionTested": false,
     "note": "Compiled against the installed game assemblies and the geometry tests pass; in-game construction validation remains recommended."
   }
